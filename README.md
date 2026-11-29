@@ -28,7 +28,7 @@ O painel do RabbitMQ fica em `http://localhost:15672`. O usuário e a senha são
 
 #### Opção B: PostgreSQL e RabbitMQ instalados
 
-Instale o PostgreSQL 15+ e o RabbitMQ 4 seguindo o [guia oficial do RabbitMQ](https://www.rabbitmq.com/docs/download). No macOS, `brew install rabbitmq` e `brew services start rabbitmq`. A configuração padrão usa `localhost:5432` para o PostgreSQL e `localhost:5672` para o RabbitMQ.
+Instale o PostgreSQL 15+ e o RabbitMQ 4. A configuração padrão usa `localhost:5432` para o PostgreSQL e `localhost:5672` para o RabbitMQ.
 
 Se o seu PostgreSQL usa outra porta, outro usuário ou outra senha, guarde a conexão no user-secrets da API e do Worker. O usuário precisa poder criar bancos, porque a aplicação cria o banco na primeira vez:
 
@@ -66,7 +66,7 @@ dotnet user-secrets set "Encryption:XmlKey" ([Convert]::ToBase64String($key)) --
 dotnet run --project src/FiscalDocuments.Worker
 ```
 
-O Worker cria as tabelas, se ainda não existirem, e a fila `daily-summary`, onde recebe os eventos dos documentos gravados. Na primeira vez, o `fail` sobre `__EFMigrationsHistory` no log é esperado: o banco ainda está vazio.
+O Worker cria as tabelas e as filas que usa, se ainda não existirem. Se o RabbitMQ estiver fora do ar, ele espera. Na primeira vez, o `fail` sobre `__EFMigrationsHistory` no log é esperado: o banco ainda está vazio.
 
 ### 5. Rodar a API
 
@@ -108,6 +108,18 @@ Sem Docker, rode o mesmo `select` no `psql` do seu PostgreSQL.
  2026-05-10 | Nfe  | PE       |     1 |     1500.00
 ```
 
+## Mensagens com falha
+
+Se o Worker não conseguir somar um documento, ele tenta de novo depois de 10 segundos, 1 minuto e 5 minutos. Se ainda assim falhar, a mensagem vai para a fila `daily-summary.dlq` (ADR 10).
+
+Para reprocessar, corrija a causa e mova as mensagens de volta para a fila `daily-summary` pelo painel do RabbitMQ. Antes, ligue o plugin shovel:
+
+```bash
+docker compose exec rabbitmq rabbitmq-plugins enable rabbitmq_shovel rabbitmq_shovel_management
+```
+
+Sem Docker, rode o mesmo `rabbitmq-plugins enable` (no Windows, pelo RabbitMQ Command Prompt). No painel, abra a fila `daily-summary.dlq` e use "Move messages" com o destino `daily-summary`.
+
 ## Configuração
 
 | Configuração | Variável de ambiente | Usada por | Em desenvolvimento |
@@ -124,9 +136,16 @@ Fora do desenvolvimento, use as variáveis de ambiente.
 dotnet test
 ```
 
-Com Docker, os testes sobem o próprio PostgreSQL e o próprio RabbitMQ. Sem Docker, usam o PostgreSQL local, no banco `fiscal_documents_tests`, e o RabbitMQ local. Para outros servidores, defina as variáveis `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões.
+Com Docker, os testes sobem o próprio PostgreSQL e o próprio RabbitMQ.
 
-No RabbitMQ local, pare o Worker antes de rodar os testes: eles conferem o que acontece sem a fila `daily-summary` e apagam essa fila no fim, junto com as mensagens que estiverem nela.
+Sem Docker, usam o PostgreSQL e o RabbitMQ locais, no banco `fiscal_documents_tests` e no vhost `fiscal-tests`, para não misturar com o banco e as filas do Worker. Antes da primeira execução, crie o vhost (no Windows, pelo RabbitMQ Command Prompt). Se o seu usuário não for `guest`, troque no segundo comando:
+
+```bash
+rabbitmqctl add_vhost fiscal-tests
+rabbitmqctl set_permissions -p fiscal-tests guest ".*" ".*" ".*"
+```
+
+Opcional: para usar outros servidores, defina `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões.
 
 ## Decisões de arquitetura
 
@@ -143,6 +162,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [7](docs/adr/0007-publicar-eventos-com-outbox.md) | Publicar eventos com outbox | O evento é gravado na mesma transação do documento e publicado no RabbitMQ depois |
 | [8](docs/adr/0008-identificar-o-documento-no-evento-pelo-id.md) | Identificar o documento no evento pelo id | O evento leva id, tipo, data de emissão, UF do emitente e valor, sem a chave de acesso nem o emitente |
 | [9](docs/adr/0009-montar-o-resumo-diario-num-worker.md) | Montar o resumo diário num Worker | Segundo processo do mesmo sistema, com o mesmo banco. Fila durável, dia da emissão no fuso do documento, soma num único comando e cada documento somado uma vez só |
+| [10](docs/adr/0010-tratar-falhas-no-consumo-do-resumo.md) | Tratar falhas no consumo do resumo | Três esperas em filas do RabbitMQ (10 segundos, 1 minuto e 5 minutos) e depois a fila de erro. Só o consumo tenta de novo, e o Worker espera o RabbitMQ na subida |
 
 ## Dados sensíveis
 
@@ -161,4 +181,6 @@ O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que p
 - XMLs num armazenamento de objetos, como o S3.
 - Aceitar eventos dos documentos, como o cancelamento.
 - Conferir o dígito verificador da chave de acesso.
+- Alarme quando chegar mensagem na fila de erro.
+- Variação aleatória (jitter) nas esperas, para mensagens que falharam juntas não voltarem todas ao mesmo tempo.
 - Uma tarefa diária que apague os eventos já enviados do outbox e os registros antigos dos documentos já somados no resumo.
