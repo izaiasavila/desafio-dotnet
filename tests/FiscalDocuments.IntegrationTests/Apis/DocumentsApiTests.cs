@@ -1,10 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 using DotNet.Testcontainers.Builders;
+
+using FiscalDocuments.Api.Apis;
 
 using FiscalDocuments.Application;
 using FiscalDocuments.Application.IntegrationEvents;
@@ -25,6 +28,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 
 using Npgsql;
 
@@ -48,6 +53,9 @@ public class DocumentsApiTests
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
 
+    // Os tokens dos testes são assinados com esta chave, no lugar da chave do dotnet user-jwts
+    private static readonly byte[] SigningKey = RandomNumberGenerator.GetBytes(32);
+
     private PostgreSqlContainer? _postgres;
     private RabbitMqContainer? _rabbitMq;
     private string _postgresConnection = "";
@@ -64,8 +72,11 @@ public class DocumentsApiTests
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
             .UseSetting("ConnectionStrings:FiscalDocuments", _postgresConnection)
             .UseSetting("ConnectionStrings:RabbitMq", _rabbitMqConnection)
-            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
+            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)))
+            .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Issuer", "dotnet-user-jwts")
+            .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Value", Convert.ToBase64String(SigningKey)));
         _client = _factory.CreateClient();
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
@@ -285,6 +296,27 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Upload_WithoutToken_ReturnsUnauthorized()
+    {
+        using var client = _factory.CreateClient();
+
+        var response = await client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Test]
+    public async Task Upload_WithoutWriteScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("documents:read"));
+
+        var response = await client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Test]
     public async Task Upload_SameXmlTwice_ReturnsTheSavedDocument()
     {
         var first = await _client.PostAsync("/api/documents", Form(Nfe(ResentKey)));
@@ -493,6 +525,15 @@ public class DocumentsApiTests
     }
 
     private Task<IConnection> ConnectAsync() => new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+
+    // Mesmo emissor e público que o dotnet user-jwts usa em desenvolvimento
+    private static string Token(string scope) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    {
+        Issuer = "dotnet-user-jwts",
+        Audience = "http://localhost:5251",
+        Claims = new Dictionary<string, object> { ["scope"] = scope },
+        SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(SigningKey), SecurityAlgorithms.HmacSha256),
+    });
 
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco
     private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);

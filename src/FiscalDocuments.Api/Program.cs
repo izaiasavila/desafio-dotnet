@@ -24,6 +24,11 @@ builder.Services.AddOptions<XmlEncryptionOptions>()
     .ValidateOnStart();
 builder.Services.AddHostedService<OutboxPublisher>();
 
+// Authority, Audience e chaves vêm de Authentication:Schemes:Bearer; as claims ficam com o nome do token
+builder.Services.AddAuthentication().AddJwtBearer(options => options.MapInboundClaims = false);
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Scopes.Write, policy => policy.RequireScope(Scopes.Write));
+
 var app = builder.Build();
 
 // Cria ou atualiza as tabelas ao subir; o EF segura um lock no banco para duas instâncias não migrarem juntas

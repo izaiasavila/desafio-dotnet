@@ -16,7 +16,7 @@ public static class DocumentsApi
         var api = app.MapGroup("api/documents");
 
         // Chamado por sistemas, não por formulário de navegador
-        api.MapPost("/", Upload).DisableAntiforgery();
+        api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write);
 
         return api;
     }
