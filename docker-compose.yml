@@ -1,5 +1,5 @@
 # Conveniência para desenvolvimento local. A aplicação também roda com
-# PostgreSQL instalado nativamente (ver README).
+# PostgreSQL e RabbitMQ instalados nativamente (ver README).
 services:
   postgres:
     image: postgres:17-alpine
@@ -17,5 +17,23 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
 volumes:
   postgres-data:
+  rabbitmq-data:
