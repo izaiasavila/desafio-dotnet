@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 using DotNet.Testcontainers.Builders;
 
 using FiscalDocuments.Application;
+using FiscalDocuments.Application.IntegrationEvents;
 using FiscalDocuments.Application.Summaries;
 using FiscalDocuments.Domain.Documents;
 using FiscalDocuments.Infrastructure;
@@ -42,6 +44,9 @@ public class DocumentsApiTests
     private const string OutboxKey = "26260511222333000181550010000001271123456783";
     private const string PublishedKey = "26260511222333000181550010000001281123456784";
     private const string UnroutedKey = "26260511222333000181550010000001291123456785";
+
+    // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
+    private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
 
     private PostgreSqlContainer? _postgres;
     private RabbitMqContainer? _rabbitMq;
@@ -144,7 +149,7 @@ public class DocumentsApiTests
     [Test]
     public async Task Upload_Nfe_PublishesTheEvent()
     {
-        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var connection = await ConnectAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.ExchangeDeclareAsync(OutboxPublisher.Exchange, ExchangeType.Direct, durable: true);
         var queue = (await channel.QueueDeclareAsync()).QueueName;
@@ -175,22 +180,7 @@ public class DocumentsApiTests
     [Test]
     public async Task Upload_WithWorkerRunning_AddsToTheDailySummary()
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
-            ["ConnectionStrings:RabbitMq"] = _rabbitMqConnection,
-        }).Build();
-        // Monta o Worker do mesmo jeito que o Program dele
-        await using var worker = new ServiceCollection()
-            .AddLogging()
-            .AddApplication()
-            .AddInfrastructure(configuration)
-            .AddHostedService<DocumentReceivedConsumer>()
-            .BuildServiceProvider();
-        var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
-        await consumer.StartAsync(CancellationToken.None);
-
-        try
+        await WithWorkerAsync(async () =>
         {
             // 22h30 em -03:00 já é o dia seguinte em UTC; o resumo tem que contar no dia 2
             var xml = Samples.Read("nfse.xml")
@@ -200,12 +190,51 @@ public class DocumentsApiTests
 
             var summary = await WaitForSummaryAsync(new DateOnly(2026, 1, 2), "AC");
             summary.Should().BeEquivalentTo(new { Type = DocumentType.Nfse, Count = 1, TotalAmount = 800.00m });
-        }
-        finally
+        });
+    }
+
+    [Test]
+    public async Task DailySummary_MessageFromRetryQueue_IsAdded()
+    {
+        await WithWorkerAsync(async () =>
         {
-            await consumer.StopAsync(CancellationToken.None);
-            await DeleteWorkerQueueAsync();
-        }
+            var received = new DocumentReceived(Guid.CreateVersion7(), DocumentType.Cte, new DateTimeOffset(2026, 1, 4, 10, 0, 0, TimeSpan.FromHours(-3)), "AP", 50.00m);
+
+            await PublishAsync(DocumentReceivedConsumer.RetryQueue(RetryDelays[0]), Guid.NewGuid().ToString(), JsonSerializer.SerializeToUtf8Bytes(received, OutboxMessage.JsonOptions));
+
+            var summary = await WaitForSummaryAsync(new DateOnly(2026, 1, 4), "AP");
+            summary.Should().BeEquivalentTo(new { Type = DocumentType.Cte, Count = 1, TotalAmount = 50.00m });
+        });
+    }
+
+    [Test]
+    public async Task DailySummary_UnreadableMessage_GoesToTheDeadLetterQueueWithoutRetries()
+    {
+        await WithWorkerAsync(async () =>
+        {
+            var messageId = Guid.NewGuid().ToString();
+
+            await PublishAsync(DocumentReceivedConsumer.Queue, messageId, "não é JSON"u8.ToArray());
+
+            var message = await WaitForDeadLetterAsync(messageId);
+            message.BasicProperties.Headers![DocumentReceivedConsumer.RetryCountHeader].Should().Be(0);
+        });
+    }
+
+    [Test]
+    public async Task DailySummary_MessageThatKeepsFailing_GoesToTheDeadLetterQueueAfterTheRetries()
+    {
+        await WithWorkerAsync(async () =>
+        {
+            var messageId = Guid.NewGuid().ToString();
+            // A coluna da UF tem 2 caracteres, então o banco recusa a soma em toda tentativa
+            var received = new DocumentReceived(Guid.CreateVersion7(), DocumentType.Nfe, DateTimeOffset.UtcNow, "XYZ", 10.00m);
+
+            await PublishAsync(DocumentReceivedConsumer.Queue, messageId, JsonSerializer.SerializeToUtf8Bytes(received, OutboxMessage.JsonOptions));
+
+            var message = await WaitForDeadLetterAsync(messageId);
+            message.BasicProperties.Headers![DocumentReceivedConsumer.RetryCountHeader].Should().Be(RetryDelays.Length);
+        });
     }
 
     [Test]
@@ -368,13 +397,83 @@ public class DocumentsApiTests
         throw new TimeoutException($"O resumo de {date} em {uf} não apareceu");
     }
 
+    // Monta o Worker do mesmo jeito que o Program dele, com as esperas curtas
+    private async Task WithWorkerAsync(Func<Task> test)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
+            ["ConnectionStrings:RabbitMq"] = _rabbitMqConnection,
+        };
+        for (var i = 0; i < RetryDelays.Length; i++)
+        {
+            settings[$"DailySummary:RetryDelays:{i}"] = RetryDelays[i].ToString();
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        await using var worker = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(configuration)
+            .AddApplication()
+            .AddInfrastructure(configuration)
+            .AddHostedService<DocumentReceivedConsumer>()
+            .BuildServiceProvider();
+        var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
+        await consumer.StartAsync(CancellationToken.None);
+        // O ExecuteAsync termina depois de declarar as filas e começar a consumir
+        await consumer.ExecuteTask!;
+
+        try
+        {
+            await test();
+        }
+        finally
+        {
+            await consumer.StopAsync(CancellationToken.None);
+            await DeleteWorkerQueueAsync();
+        }
+    }
+
+    private async Task PublishAsync(string queue, string messageId, byte[] body)
+    {
+        await using var connection = await ConnectAsync();
+        await using var channel = await connection.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true));
+        await channel.BasicPublishAsync("", queue, mandatory: true, new BasicProperties { MessageId = messageId }, body);
+    }
+
+    private async Task<BasicGetResult> WaitForDeadLetterAsync(string messageId)
+    {
+        await using var connection = await ConnectAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var message = await channel.BasicGetAsync(DocumentReceivedConsumer.DeadLetterQueue, autoAck: true);
+
+            if (message is null)
+            {
+                await Task.Delay(200);
+            }
+            else if (message.BasicProperties.MessageId == messageId)
+            {
+                return message;
+            }
+        }
+
+        throw new TimeoutException($"A mensagem {messageId} não chegou à fila de erro");
+    }
+
     // A fila do Worker é durável; se ficar, o teste da fila ausente deixa de valer
     private async Task DeleteWorkerQueueAsync()
     {
-        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var connection = await ConnectAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.QueueDeleteAsync(DocumentReceivedConsumer.Queue);
     }
+
+    private Task<IConnection> ConnectAsync() => new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
 
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco
     private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);
