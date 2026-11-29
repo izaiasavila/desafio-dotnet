@@ -164,6 +164,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [9](docs/adr/0009-montar-o-resumo-diario-num-worker.md) | Montar o resumo diário num Worker | Segundo processo do mesmo sistema, com o mesmo banco. Fila durável, dia da emissão no fuso do documento, soma num único comando e cada documento somado uma vez só |
 | [10](docs/adr/0010-tratar-falhas-no-consumo-do-resumo.md) | Tratar falhas no consumo do resumo | Três esperas em filas do RabbitMQ (10 segundos, 1 minuto e 5 minutos) e depois a fila de erro. Só o consumo tenta de novo, e o Worker espera o RabbitMQ na subida |
 | [11](docs/adr/0011-autenticar-com-jwt.md) | Autenticar com JWT | A API valida o token e o escopo: `documents:read` para consultar, `documents:write` para enviar e alterar, e `documents:delete` para excluir |
+| [12](docs/adr/0012-manter-o-documento-imutavel-e-excluir-sem-apagar.md) | Manter o documento imutável e excluir sem apagar | Só o status interno muda, com ETag e If-Match. A exclusão guarda a linha, e o detalhe de um excluído responde 410 |
 
 ## Dados sensíveis
 
