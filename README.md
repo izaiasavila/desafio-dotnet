@@ -1,11 +1,11 @@
 # FiscalDocuments
 
-API em ASP.NET Core para receber XMLs de NF-e, CT-e e NFS-e (Padrão Nacional), guardar cada documento e gerar um resumo fiscal dele.
+API em ASP.NET Core para receber XMLs de NF-e, CT-e e NFS-e (Padrão Nacional) e guardar cada documento. Cada documento gravado gera um evento no RabbitMQ, e um Worker soma os documentos num resumo diário por tipo e UF do emitente.
 
 ## Pré-requisitos
 
 - .NET SDK 10 (versão no `global.json`)
-- Docker ou PostgreSQL 15+
+- Docker, ou PostgreSQL 15+ e RabbitMQ 4 instalados
 
 ## Como rodar
 
@@ -16,7 +16,7 @@ git clone https://github.com/izaiasavila/desafio-dotnet.git
 cd desafio-dotnet
 ```
 
-### 2. Subir o PostgreSQL
+### 2. Subir o PostgreSQL e o RabbitMQ
 
 #### Opção A: Docker
 
@@ -24,12 +24,24 @@ cd desafio-dotnet
 docker compose up -d --wait
 ```
 
-#### Opção B: PostgreSQL instalado
+O painel do RabbitMQ fica em `http://localhost:15672`. O usuário e a senha são os do `docker-compose.yml` (`RABBITMQ_USER` e `RABBITMQ_PASSWORD`, com o padrão da imagem oficial).
 
-A conexão padrão aponta para `localhost:5432`. Se o seu PostgreSQL usa outra porta, outro usuário ou outra senha, guarde a sua conexão no user-secrets. O usuário precisa poder criar bancos, porque a API cria o banco na primeira vez:
+#### Opção B: PostgreSQL e RabbitMQ instalados
+
+Instale o PostgreSQL 15+ e o RabbitMQ 4 seguindo o [guia oficial do RabbitMQ](https://www.rabbitmq.com/docs/download). No macOS, `brew install rabbitmq` e `brew services start rabbitmq`. A configuração padrão usa `localhost:5432` para o PostgreSQL e `localhost:5672` para o RabbitMQ.
+
+Se o seu PostgreSQL usa outra porta, outro usuário ou outra senha, guarde a conexão no user-secrets da API e do Worker. O usuário precisa poder criar bancos, porque a aplicação cria o banco na primeira vez:
 
 ```bash
 dotnet user-secrets set "ConnectionStrings:FiscalDocuments" "Host=localhost;Port=5432;Database=fiscal_documents;Username=<usuario>;Password=<senha>" --project src/FiscalDocuments.Api
+dotnet user-secrets set "ConnectionStrings:FiscalDocuments" "Host=localhost;Port=5432;Database=fiscal_documents;Username=<usuario>;Password=<senha>" --project src/FiscalDocuments.Worker
+```
+
+Se o seu RabbitMQ usa outro endereço, outro usuário ou outra senha:
+
+```bash
+dotnet user-secrets set "ConnectionStrings:RabbitMq" "amqp://<usuario>:<senha>@<host>:5672" --project src/FiscalDocuments.Api
+dotnet user-secrets set "ConnectionStrings:RabbitMq" "amqp://<usuario>:<senha>@<host>:5672" --project src/FiscalDocuments.Worker
 ```
 
 ### 3. Criar a chave de cifra
@@ -48,15 +60,27 @@ $key = New-Object byte[] 32
 dotnet user-secrets set "Encryption:XmlKey" ([Convert]::ToBase64String($key)) --project src/FiscalDocuments.Api
 ```
 
-### 4. Rodar a API
+### 4. Rodar o Worker
+
+```bash
+dotnet run --project src/FiscalDocuments.Worker
+```
+
+O Worker cria as tabelas, se ainda não existirem, e a fila `daily-summary`, onde recebe os eventos dos documentos gravados. Na primeira vez, o `fail` sobre `__EFMigrationsHistory` no log é esperado: o banco ainda está vazio.
+
+### 5. Rodar a API
+
+Em outro terminal:
 
 ```bash
 dotnet run --project src/FiscalDocuments.Api --launch-profile http
 ```
 
-A API sobe em `http://localhost:5251`. Na primeira vez, o `fail` sobre `__EFMigrationsHistory` no log é esperado: o banco ainda está vazio.
+A API sobe em `http://localhost:5251`.
 
-Para enviar a NF-e de exemplo, com dados fictícios:
+### 6. Enviar um documento
+
+Em outro terminal, envie a NF-e de exemplo, com dados fictícios:
 
 ```bash
 curl -F "file=@docs/exemplos/nfe.xml" http://localhost:5251/api/documents
@@ -68,14 +92,29 @@ Resposta `201 Created`:
 {"id":"01a227fd-e334-7c80-804c-d74889866e18","type":"Nfe","accessKey":"26260511222333000181550010000001231123456789","created":true}
 ```
 
-O mesmo arquivo de novo responde `200 OK` com o mesmo `id`. Outro XML com a mesma chave de acesso responde `409 Conflict`.
+O mesmo arquivo de novo responde `200 OK` com o mesmo `id`. Outro XML com a mesma chave de acesso responde `409 Conflict`. Em `docs/exemplos` também há um CT-e e uma NFS-e.
+
+Em poucos segundos o documento entra no resumo do dia da emissão. Com o Docker:
+
+```bash
+docker compose exec postgres psql -U postgres -d fiscal_documents -c 'select * from daily_summaries;'
+```
+
+Sem Docker, rode o mesmo `select` no `psql` do seu PostgreSQL.
+
+```
+    Date    | Type | IssuerUf | Count | TotalAmount
+------------+------+----------+-------+-------------
+ 2026-05-10 | Nfe  | PE       |     1 |     1500.00
+```
 
 ## Configuração
 
-| Configuração | Variável de ambiente | Em desenvolvimento |
-|---|---|---|
-| `ConnectionStrings:FiscalDocuments` | `ConnectionStrings__FiscalDocuments` | `appsettings.Development.json` ou user-secrets |
-| `Encryption:XmlKey` | `Encryption__XmlKey` | user-secrets (obrigatória) |
+| Configuração | Variável de ambiente | Usada por | Em desenvolvimento |
+|---|---|---|---|
+| `ConnectionStrings:FiscalDocuments` | `ConnectionStrings__FiscalDocuments` | API e Worker | `appsettings.Development.json` ou user-secrets |
+| `ConnectionStrings:RabbitMq` | `ConnectionStrings__RabbitMq` | API e Worker | `appsettings.Development.json` ou user-secrets |
+| `Encryption:XmlKey` | `Encryption__XmlKey` | API | user-secrets (obrigatória) |
 
 Fora do desenvolvimento, use as variáveis de ambiente.
 
@@ -85,7 +124,9 @@ Fora do desenvolvimento, use as variáveis de ambiente.
 dotnet test
 ```
 
-Com Docker, os testes sobem o próprio PostgreSQL. Sem Docker, usam o PostgreSQL local, no banco `fiscal_documents_tests`. Para outro servidor, defina a variável `FISCAL_TESTS_POSTGRES` com a conexão.
+Com Docker, os testes sobem o próprio PostgreSQL e o próprio RabbitMQ. Sem Docker, usam o PostgreSQL local, no banco `fiscal_documents_tests`, e o RabbitMQ local. Para outros servidores, defina as variáveis `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões.
+
+No RabbitMQ local, pare o Worker antes de rodar os testes: eles conferem o que acontece sem a fila `daily-summary` e apagam essa fila no fim, junto com as mensagens que estiverem nela.
 
 ## Decisões de arquitetura
 
@@ -110,7 +151,9 @@ CPF, nome e endereço de pessoa física são dados pessoais pela LGPD. Guardar o
 - cifrado com AES-256-GCM, com o tipo e a chave de acesso como dado associado;
 - numa tabela própria, que consultas e listagens não leem;
 - com a chave de cifra fora do repositório, no user-secrets ou numa variável de ambiente;
-- fora dos logs, que registram só o nome de cada comando.
+- fora dos logs, que registram só o nome de cada comando e os ids do documento e do evento.
+
+O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que podem trazer CPF (ADR 8). O CNPJ ou CPF do emitente fica numa coluna sem cifra, porque a listagem vai filtrar por ele.
 
 ## Possíveis melhorias
 
@@ -118,3 +161,4 @@ CPF, nome e endereço de pessoa física são dados pessoais pela LGPD. Guardar o
 - XMLs num armazenamento de objetos, como o S3.
 - Aceitar eventos dos documentos, como o cancelamento.
 - Conferir o dígito verificador da chave de acesso.
+- Uma tarefa diária que apague os eventos já enviados do outbox e os registros antigos dos documentos já somados no resumo.
