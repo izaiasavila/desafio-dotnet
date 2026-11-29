@@ -49,6 +49,8 @@ public class DocumentsApiTests
     private const string OutboxKey = "26260511222333000181550010000001271123456783";
     private const string PublishedKey = "26260511222333000181550010000001281123456784";
     private const string UnroutedKey = "26260511222333000181550010000001291123456785";
+    private const string ListedKey = "26260511222333000181550010000001301123456781";
+    private const string OtherListedKey = "26260511222333000181550010000001311123456782";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -76,7 +78,7 @@ public class DocumentsApiTests
             .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Issuer", "dotnet-user-jwts")
             .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Value", Convert.ToBase64String(SigningKey)));
         _client = _factory.CreateClient();
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write}"));
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
@@ -317,6 +319,53 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task List_FilteredByUf_PagesTheDocuments()
+    {
+        // Só os documentos deste teste têm emitente em MS
+        await _client.PostAsync("/api/documents", Form(Nfe(ListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+        await _client.PostAsync("/api/documents", Form(Nfe(OtherListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+
+        var first = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=ms&pageSize=1");
+        var second = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=ms&pageSize=1&page=2");
+
+        first.Should().BeEquivalentTo(new { Page = 1, PageSize = 1, TotalCount = 2 });
+        second!.Items.Should().ContainSingle();
+        first!.Items.Concat(second.Items).Select(d => d.AccessKey).Should().BeEquivalentTo([ListedKey, OtherListedKey]);
+    }
+
+    [Test]
+    public async Task List_IssuedAfterTheDocuments_ReturnsEmpty()
+    {
+        await _client.PostAsync("/api/documents", Form(Nfe(ListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+
+        // A NF-e de exemplo foi emitida em 2026-05-10
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=MS&issuedFrom=2026-05-11");
+
+        page!.TotalCount.Should().Be(0);
+    }
+
+    [TestCase("pageSize=101")]
+    [TestCase("page=0")]
+    [TestCase("issuedFrom=2026-05-11&issuedTo=2026-05-10")]
+    public async Task List_InvalidQuery_ReturnsBadRequest(string query)
+    {
+        var response = await _client.GetAsync($"/api/documents?{query}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Test]
+    public async Task List_WithoutReadScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
+
+        var response = await client.GetAsync("/api/documents");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Test]
     public async Task Upload_SameXmlTwice_ReturnsTheSavedDocument()
     {
         var first = await _client.PostAsync("/api/documents", Form(Nfe(ResentKey)));
@@ -547,4 +596,6 @@ public class DocumentsApiTests
     }
 
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
+
+    private sealed record PageBody(List<DocumentBody> Items, int Page, int PageSize, int TotalCount);
 }

@@ -20,5 +20,11 @@ internal sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(d => d.XmlHash).HasMaxLength(64);
 
         builder.HasIndex(d => new { d.Type, d.AccessKey }).IsUnique();
+
+        // Na mesma ordem da listagem, para o banco ler só a página pedida. Tipo e UF ficam sem índice:
+        // têm poucos valores, e o PostgreSQL não usa o índice quando metade da tabela bate com o filtro
+        builder.HasIndex(d => new { d.IssuedAt, d.Id });
+        // As notas de um cliente por período: primeiro o CPF ou CNPJ, depois a data
+        builder.HasIndex(d => new { d.IssuerCpfCnpj, d.IssuedAt });
     }
 }

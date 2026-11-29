@@ -1,5 +1,6 @@
 using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Application.IntegrationEvents;
+using FiscalDocuments.Application.Queries;
 using FiscalDocuments.Application.Summaries;
 using FiscalDocuments.Domain.Documents;
 using FiscalDocuments.Infrastructure.Messaging;
@@ -23,6 +24,7 @@ public static class Extensions
         services.AddDbContext<FiscalDocumentsContext>(options =>
             options.UseNpgsql(configuration.GetConnectionString("FiscalDocuments")));
         services.AddScoped<IDocumentRepository, DocumentRepository>();
+        services.AddScoped<IDocumentQueries, DocumentQueries>();
         services.AddScoped<IDailySummaryRepository, DailySummaryRepository>();
         services.AddScoped<IOutbox, Outbox>();
         services.AddSingleton<IDocumentReader, DocumentReader>();

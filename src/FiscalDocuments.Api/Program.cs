@@ -27,6 +27,7 @@ builder.Services.AddHostedService<OutboxPublisher>();
 // Authority, Audience e chaves vêm de Authentication:Schemes:Bearer; as claims ficam com o nome do token
 builder.Services.AddAuthentication().AddJwtBearer(options => options.MapInboundClaims = false);
 builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Scopes.Read, policy => policy.RequireScope(Scopes.Read))
     .AddPolicy(Scopes.Write, policy => policy.RequireScope(Scopes.Write));
 
 var app = builder.Build();

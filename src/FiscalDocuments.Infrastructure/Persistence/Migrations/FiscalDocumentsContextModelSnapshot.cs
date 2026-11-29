@@ -65,6 +65,10 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("IssuedAt", "Id");
+
+                    b.HasIndex("IssuerCpfCnpj", "IssuedAt");
+
                     b.HasIndex("Type", "AccessKey")
                         .IsUnique();
 

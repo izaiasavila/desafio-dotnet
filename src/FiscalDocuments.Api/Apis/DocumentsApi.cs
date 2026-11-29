@@ -1,5 +1,7 @@
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.Queries;
+using FiscalDocuments.Domain.Documents;
 
 using MediatR;
 
@@ -10,6 +12,7 @@ namespace FiscalDocuments.Api.Apis;
 public static class DocumentsApi
 {
     private const long MaxFileSize = 1024 * 1024;
+    private const int MaxPageSize = 100;
 
     public static RouteGroupBuilder MapDocumentsApi(this IEndpointRouteBuilder app)
     {
@@ -17,8 +20,35 @@ public static class DocumentsApi
 
         // Chamado por sistemas, não por formulário de navegador
         api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write);
+        api.MapGet("/", List).RequireAuthorization(Scopes.Read);
 
         return api;
+    }
+
+    public static async Task<Results<Ok<DocumentPage>, ProblemHttpResult>> List(
+        [AsParameters] ListDocumentsRequest request,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        if (request.Page < 1 || request.PageSize is < 1 or > MaxPageSize)
+        {
+            return TypedResults.Problem($"page começa em 1 e pageSize vai de 1 a {MaxPageSize}", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (request.IssuedFrom > request.IssuedTo)
+        {
+            return TypedResults.Problem("issuedFrom não pode ser depois de issuedTo", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        // Aceita o CNPJ com pontuação, como aparece no documento impresso
+        var filter = new DocumentFilter(
+            request.Type,
+            request.IssuedFrom,
+            request.IssuedTo,
+            request.IssuerCpfCnpj is null ? null : string.Concat(request.IssuerCpfCnpj.Where(char.IsAsciiDigit)),
+            request.IssuerUf?.ToUpperInvariant());
+
+        return TypedResults.Ok(await mediator.Send(new ListDocumentsQuery(filter, request.Page, request.PageSize), cancellationToken));
     }
 
     public static async Task<Results<Created<UploadDocumentResult>, Ok<UploadDocumentResult>, ProblemHttpResult>> Upload(
