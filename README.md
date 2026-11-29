@@ -30,13 +30,13 @@ curl -F "file=@nota.xml" http://localhost:5251/api/documents
 
 ## Testes
 
-Com o Docker rodando, os testes de integração sobem um PostgreSQL num container:
+Com o Docker rodando, os testes de integração sobem um PostgreSQL num container. Sem Docker, eles usam o PostgreSQL local da conexão de desenvolvimento, num banco `fiscal_documents_tests` que é criado na primeira vez e tem os documentos apagados a cada execução:
 
 ```bash
 dotnet test
 ```
 
-Sem Docker, aponte a variável `FISCAL_TESTS_POSTGRES` para um banco só de testes. Os testes apagam os documentos dele a cada execução, e o banco é criado se não existir:
+Para usar outro servidor, aponte a variável `FISCAL_TESTS_POSTGRES` para ele:
 
 ```bash
 export FISCAL_TESTS_POSTGRES="Host=localhost;Database=fiscal_documents_tests;Username=<usuario>;Password=<senha>"

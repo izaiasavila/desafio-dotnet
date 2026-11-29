@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 
+using DotNet.Testcontainers.Builders;
+
 using FiscalDocuments.Infrastructure.Persistence;
 
 using FluentAssertions;
@@ -9,7 +11,10 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+
+using Npgsql;
 
 using Testcontainers.PostgreSql;
 
@@ -28,15 +33,7 @@ public class DocumentsApiTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        // Sem Docker, os testes usam o PostgreSQL apontado por essa variável
-        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES");
-
-        if (connectionString is null)
-        {
-            _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
-            await _postgres.StartAsync();
-            connectionString = _postgres.GetConnectionString();
-        }
+        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
 
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.UseSetting("ConnectionStrings:FiscalDocuments", connectionString));
@@ -121,6 +118,25 @@ public class DocumentsApiTests
         var response = await _client.PostAsync("/api/documents", Form(new string('a', 1024 * 1024 + 1)));
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+    }
+
+    private async Task<string> StartPostgresAsync()
+    {
+        try
+        {
+            _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
+            await _postgres.StartAsync();
+            return _postgres.GetConnectionString();
+        }
+        catch (DockerUnavailableException)
+        {
+            // Sem Docker, usa o PostgreSQL local da conexão de desenvolvimento, num banco só para os testes
+            var development = new ConfigurationBuilder().AddJsonFile("appsettings.Development.json").Build();
+            return new NpgsqlConnectionStringBuilder(development.GetConnectionString("FiscalDocuments"))
+            {
+                Database = "fiscal_documents_tests",
+            }.ConnectionString;
+        }
     }
 
     private static string Nfe(string key) =>
