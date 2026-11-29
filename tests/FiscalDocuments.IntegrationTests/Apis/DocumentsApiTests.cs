@@ -362,9 +362,9 @@ public class DocumentsApiTests
         }
         catch (DockerUnavailableException)
         {
-            // Sem Docker, usa o RabbitMQ local da configuração de desenvolvimento
+            // Sem Docker, usa o RabbitMQ local da conexão de desenvolvimento, num vhost só para os testes
             var development = new ConfigurationBuilder().AddJsonFile("appsettings.Development.json").Build();
-            return development.GetConnectionString("RabbitMq")!;
+            return new UriBuilder(development.GetConnectionString("RabbitMq")!) { Path = "fiscal-tests" }.Uri.ToString();
         }
     }
 
