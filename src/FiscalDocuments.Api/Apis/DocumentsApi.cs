@@ -2,10 +2,12 @@ using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Application.Queries;
 using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Domain.SeedWork;
 
 using MediatR;
 
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FiscalDocuments.Api.Apis;
 
@@ -23,6 +25,7 @@ public static class DocumentsApi
         api.MapGet("/", List).RequireAuthorization(Scopes.Read);
         api.MapGet("/{id:guid}", Get).RequireAuthorization(Scopes.Read);
         api.MapDelete("/{id:guid}", Delete).RequireAuthorization(Scopes.Delete);
+        api.MapPatch("/{id:guid}", UpdateStatus).RequireAuthorization(Scopes.Write);
 
         return api;
     }
@@ -46,8 +49,49 @@ public static class DocumentsApi
         }
 
         // A versão que a atualização vai pedir no If-Match (ADR 12)
-        response.Headers.ETag = $"\"{document.Version}\"";
+        response.Headers.ETag = ETag(document.Version);
         return TypedResults.Ok(document);
+    }
+
+    // Só o status muda (ADR 12). O If-Match leva o ETag do detalhe, e uma versão antiga responde 412
+    public static async Task<Results<NoContent, ProblemHttpResult>> UpdateStatus(
+        Guid id,
+        UpdateDocumentRequest body,
+        [FromHeader(Name = "If-Match")] string? ifMatch,
+        IMediator mediator,
+        HttpResponse response,
+        CancellationToken cancellationToken)
+    {
+        if (ifMatch is null)
+        {
+            return TypedResults.Problem("Envie o cabeçalho If-Match com o ETag do detalhe", statusCode: StatusCodes.Status428PreconditionRequired);
+        }
+
+        if (!uint.TryParse(ifMatch.Trim('"'), out var version))
+        {
+            return TypedResults.Problem("If-Match não é um ETag deste documento", statusCode: StatusCodes.Status412PreconditionFailed);
+        }
+
+        try
+        {
+            var newVersion = await mediator.Send(new UpdateDocumentStatusCommand(id, body.Status, version), cancellationToken);
+
+            if (newVersion is null)
+            {
+                return TypedResults.Problem("Documento não encontrado", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            response.Headers.ETag = ETag(newVersion.Value);
+            return TypedResults.NoContent();
+        }
+        catch (DocumentDeletedException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status410Gone);
+        }
+        catch (ConcurrencyException)
+        {
+            return TypedResults.Problem("O documento mudou depois de lido; leia de novo e repita", statusCode: StatusCodes.Status412PreconditionFailed);
+        }
     }
 
     public static async Task<Results<NoContent, ProblemHttpResult>> Delete(Guid id, IMediator mediator, CancellationToken cancellationToken)
@@ -124,4 +168,6 @@ public static class DocumentsApi
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
     }
+
+    private static string ETag(uint version) => $"\"{version}\"";
 }

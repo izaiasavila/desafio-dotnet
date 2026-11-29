@@ -19,6 +19,7 @@ public sealed record DocumentDetails(
     string? RecipientCpfCnpj,
     decimal TotalAmount,
     DateTimeOffset ReceivedAt,
+    DocumentStatus Status,
     // A API manda a versão no cabeçalho ETag
     [property: JsonIgnore] uint Version,
     // O documento excluído responde 410 (ADR 12)

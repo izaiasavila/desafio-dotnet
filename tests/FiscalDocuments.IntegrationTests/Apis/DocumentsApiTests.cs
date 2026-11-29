@@ -22,6 +22,7 @@ using FiscalDocuments.Worker.Consumers;
 using FluentAssertions;
 
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -55,6 +56,8 @@ public class DocumentsApiTests
     private const string AlphanumericRecipientKey = "26260511222333000181550010000001331123456784";
     private const string DetailKey = "26260511222333000181550010000001341123456785";
     private const string DeletedKey = "26260511222333000181550010000001351123456786";
+    private const string StatusKey = "26260511222333000181550010000001361123456787";
+    private const string DeletedStatusKey = "26260511222333000181550010000001371123456788";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -412,6 +415,42 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Patch_WithTheCurrentVersion_ChangesOnlyTheStatus()
+    {
+        var saved = await (await _client.PostAsync("/api/documents", Form(Nfe(StatusKey)))).Content.ReadFromJsonAsync<DocumentBody>();
+        var read = await _client.GetAsync($"/api/documents/{saved!.Id}");
+
+        var changed = await Patch(saved.Id, "Checked", read.Headers.ETag);
+        var stale = await Patch(saved.Id, "Received", read.Headers.ETag);
+        var detail = await _client.GetFromJsonAsync<DetailBody>($"/api/documents/{saved.Id}");
+
+        changed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        changed.Headers.ETag.Should().NotBe(read.Headers.ETag);
+        stale.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
+        detail.Should().BeEquivalentTo(new { Status = "Checked", AccessKey = StatusKey, TotalAmount = 1500.00m });
+    }
+
+    [Test]
+    public async Task Patch_WithoutIfMatch_ReturnsPreconditionRequired()
+    {
+        var response = await Patch(Guid.CreateVersion7(), "Checked", etag: null);
+
+        response.StatusCode.Should().Be((HttpStatusCode)StatusCodes.Status428PreconditionRequired);
+    }
+
+    [Test]
+    public async Task Patch_DeletedDocument_ReturnsGone()
+    {
+        var saved = await (await _client.PostAsync("/api/documents", Form(Nfe(DeletedStatusKey)))).Content.ReadFromJsonAsync<DocumentBody>();
+        var read = await _client.GetAsync($"/api/documents/{saved!.Id}");
+        await _client.DeleteAsync($"/api/documents/{saved.Id}");
+
+        var response = await Patch(saved.Id, "Checked", read.Headers.ETag);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Test]
     public async Task Delete_UnknownId_ReturnsNotFound()
     {
         var response = await _client.DeleteAsync($"/api/documents/{Guid.CreateVersion7()}");
@@ -678,6 +717,17 @@ public class DocumentsApiTests
         SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(SigningKey), SecurityAlgorithms.HmacSha256),
     });
 
+    private Task<HttpResponseMessage> Patch(Guid id, string status, EntityTagHeaderValue? etag)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/documents/{id}") { Content = JsonContent.Create(new { status }) };
+        if (etag is not null)
+        {
+            request.Headers.IfMatch.Add(etag);
+        }
+
+        return _client.SendAsync(request);
+    }
+
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco
     private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);
 
@@ -691,7 +741,7 @@ public class DocumentsApiTests
 
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
 
-    private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount);
+    private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount, string Status);
 
     private sealed record PageBody(List<DocumentBody> Items, int Page, int PageSize, int TotalCount);
 }

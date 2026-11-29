@@ -17,4 +17,12 @@ public class DocumentTests
 
         document.DeletedAt.Should().Be(first);
     }
+
+    [Test]
+    public void Receive_NewDocument_StartsAsReceived()
+    {
+        var document = Document.Receive(DocumentType.Nfe, "chave", DateTimeOffset.UtcNow, "11222333000181", "PE", null, 10.00m, [1], DateTimeOffset.UtcNow);
+
+        document.Status.Should().Be(DocumentStatus.Received);
+    }
 }

@@ -56,6 +56,11 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .HasMaxLength(14)
                         .HasColumnType("character varying(14)");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<decimal>("TotalAmount")
                         .HasPrecision(15, 2)
                         .HasColumnType("numeric(15,2)");

@@ -49,7 +49,7 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
             .ThenByDescending(d => d.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(d => new DocumentListItem(d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt))
+            .Select(d => new DocumentListItem(d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Status))
             .ToListAsync(cancellationToken);
 
         return new DocumentPage(items, page, pageSize, totalCount);
@@ -60,6 +60,6 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
             .IgnoreQueryFilters()
             .Where(d => d.Id == id)
             .Select(d => new DocumentDetails(
-                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Version, d.DeletedAt))
+                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Status, d.Version, d.DeletedAt))
             .FirstOrDefaultAsync(cancellationToken);
 }
