@@ -2,9 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 
+using FiscalDocuments.Infrastructure.Persistence;
+
 using FluentAssertions;
 
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+using Testcontainers.PostgreSql;
 
 namespace FiscalDocuments.IntegrationTests.Apis;
 
@@ -13,31 +20,57 @@ public class DocumentsApiTests
     private const string NfeKey = "35260511222333000181550010000001231123456789";
     private const string Nfe = $"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{NfeKey}"/></NFe></nfeProc>""";
 
+    private PostgreSqlContainer? _postgres;
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
     [OneTimeSetUp]
-    public void OneTimeSetUp()
+    public async Task OneTimeSetUp()
     {
-        _factory = new WebApplicationFactory<Program>();
+        // Sem Docker, os testes usam o PostgreSQL apontado por essa variável
+        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES");
+
+        if (connectionString is null)
+        {
+            _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
+            await _postgres.StartAsync();
+            connectionString = _postgres.GetConnectionString();
+        }
+
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:FiscalDocuments", connectionString));
         _client = _factory.CreateClient();
+
+        // O banco local guarda os documentos da execução anterior
+        using var scope = _factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.ExecuteDeleteAsync();
     }
 
     [OneTimeTearDown]
-    public void OneTimeTearDown()
+    public async Task OneTimeTearDown()
     {
         _client.Dispose();
-        _factory.Dispose();
+        await _factory.DisposeAsync();
+
+        if (_postgres is not null)
+        {
+            await _postgres.DisposeAsync();
+        }
     }
 
     [Test]
-    public async Task Upload_Nfe_ReturnsTypeAndKey()
+    public async Task Upload_Nfe_SavesTheOriginalXml()
     {
         var response = await _client.PostAsync("/api/documents", Form(Nfe));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
         var body = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>();
         body.Should().Contain("type", "Nfe").And.Contain("accessKey", NfeKey);
+        response.Headers.Location.Should().Be($"/api/documents/{body!["id"]}");
+
+        using var scope = _factory.Services.CreateScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(Guid.Parse(body["id"]));
+        saved!.Xml.Should().Equal(Encoding.UTF8.GetBytes(Nfe));
     }
 
     [Test]

@@ -1,4 +1,7 @@
+using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
+
+using MediatR;
 
 using Microsoft.AspNetCore.Http.HttpResults;
 
@@ -18,7 +21,10 @@ public static class DocumentsApi
         return api;
     }
 
-    public static Results<Ok<DocumentHeader>, ProblemHttpResult> Upload(IFormFile file, IDocumentReader reader)
+    public static async Task<Results<Created<UploadDocumentResult>, ProblemHttpResult>> Upload(
+        IFormFile file,
+        IMediator mediator,
+        CancellationToken cancellationToken)
     {
         if (file.Length == 0)
         {
@@ -30,10 +36,13 @@ public static class DocumentsApi
             return TypedResults.Problem("O arquivo passa de 1 MB", statusCode: StatusCodes.Status413PayloadTooLarge);
         }
 
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, cancellationToken);
+
         try
         {
-            using var stream = file.OpenReadStream();
-            return TypedResults.Ok(reader.Read(stream));
+            var result = await mediator.Send(new UploadDocumentCommand(buffer.ToArray()), cancellationToken);
+            return TypedResults.Created($"/api/documents/{result.Id}", result);
         }
         catch (InvalidDocumentException ex)
         {

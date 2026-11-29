@@ -10,4 +10,8 @@
     <ProjectReference Include="../FiscalDocuments.Application/FiscalDocuments.Application.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+  </ItemGroup>
+
 </Project>

@@ -1,8 +1,14 @@
 using System.Text.Json.Serialization;
 
 using FiscalDocuments.Api.Apis;
+using FiscalDocuments.Application.Behaviors;
+using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Xml;
+
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -12,8 +18,23 @@ builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<IDocumentReader, DocumentReader>();
+builder.Services.AddDbContext<FiscalDocumentsContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("FiscalDocuments")));
+builder.Services.AddScoped<IDocumentRepository, DocumentRepository>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddMediatR(options =>
+{
+    options.RegisterServicesFromAssemblyContaining<UploadDocumentCommand>();
+    options.AddOpenBehavior(typeof(LoggingBehavior<,>));
+});
 
 var app = builder.Build();
+
+// Cria ou atualiza as tabelas ao subir; o EF segura um lock no banco para duas instâncias não migrarem juntas
+using (var scope = app.Services.CreateScope())
+{
+    await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database.MigrateAsync();
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
