@@ -13,6 +13,8 @@ namespace FiscalDocuments.Api.Apis;
 
 public static class DocumentsApi
 {
+    public const string UploadRateLimit = "upload";
+
     private const long MaxFileSize = 1024 * 1024;
     private const int MaxPageSize = 100;
 
@@ -21,7 +23,7 @@ public static class DocumentsApi
         var api = app.MapGroup("api/documents");
 
         // Chamado por sistemas, não por formulário de navegador
-        api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write);
+        api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write).RequireRateLimiting(UploadRateLimit);
         api.MapGet("/", List).RequireAuthorization(Scopes.Read);
         api.MapGet("/{id:guid}", Get).RequireAuthorization(Scopes.Read);
         api.MapDelete("/{id:guid}", Delete).RequireAuthorization(Scopes.Delete);

@@ -573,6 +573,21 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Upload_AboveTheLimit_ReturnsTooManyRequests()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:UploadsPerMinute", "1"));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
+
+        // O limite conta o envio mesmo quando o arquivo é recusado
+        await client.PostAsync("/api/documents", Form(""));
+        var response = await client.PostAsync("/api/documents", Form(""));
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter.Should().NotBeNull();
+    }
+
+    [Test]
     public async Task MigrateDatabase_ApiAndWorkerStartingTogether_BothFinish()
     {
         var connection = new NpgsqlConnectionStringBuilder(_postgresConnection)
