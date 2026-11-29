@@ -143,6 +143,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [7](docs/adr/0007-publicar-eventos-com-outbox.md) | Publicar eventos com outbox | O evento é gravado na mesma transação do documento e publicado no RabbitMQ depois |
 | [8](docs/adr/0008-identificar-o-documento-no-evento-pelo-id.md) | Identificar o documento no evento pelo id | O evento leva id, tipo, data de emissão, UF do emitente e valor, sem a chave de acesso nem o emitente |
 | [9](docs/adr/0009-montar-o-resumo-diario-num-worker.md) | Montar o resumo diário num Worker | Segundo processo do mesmo sistema, com o mesmo banco. Fila durável, dia da emissão no fuso do documento, soma num único comando e cada documento somado uma vez só |
+| [10](docs/adr/0010-tratar-falhas-no-consumo-do-resumo.md) | Tratar falhas no consumo do resumo | Três esperas em filas do RabbitMQ (10 segundos, 1 minuto e 5 minutos) e depois a fila de erro. Só o consumo tenta de novo, e o Worker espera o RabbitMQ na subida |
 
 ## Dados sensíveis
 
