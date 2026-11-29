@@ -27,6 +27,10 @@ public sealed class DocumentRepository(FiscalDocumentsContext context, IXmlProte
         return context.Documents.Add(document).Entity;
     }
 
+    // Os dois enxergam o documento excluído: o reenvio precisa responder 409 e excluir de novo precisa achá-lo
     public Task<Document?> GetByAccessKeyAsync(DocumentType type, string accessKey, CancellationToken cancellationToken) =>
-        context.Documents.FirstOrDefaultAsync(d => d.Type == type && d.AccessKey == accessKey, cancellationToken);
+        context.Documents.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.Type == type && d.AccessKey == accessKey, cancellationToken);
+
+    public Task<Document?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        context.Documents.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 }

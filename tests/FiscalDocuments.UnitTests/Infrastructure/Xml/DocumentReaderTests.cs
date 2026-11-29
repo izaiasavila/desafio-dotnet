@@ -19,14 +19,22 @@ public class DocumentReaderTests
 
     private readonly DocumentReader _reader = new();
 
-    [TestCase("nfe.xml", DocumentType.Nfe, NfeKey, 1500.00)]
-    [TestCase("cte.xml", DocumentType.Cte, CteKey, 320.50)]
-    [TestCase("nfse.xml", DocumentType.Nfse, NfseKey, 800.00)]
-    public void Read_Sample_ReturnsTheHeader(string fileName, DocumentType type, string key, decimal totalAmount)
+    [TestCase("nfe.xml", DocumentType.Nfe, NfeKey, "12345678000195", 1500.00)]
+    [TestCase("cte.xml", DocumentType.Cte, CteKey, "12345678000195", 320.50)]
+    [TestCase("nfse.xml", DocumentType.Nfse, NfseKey, "98765432100", 800.00)]
+    public void Read_Sample_ReturnsTheHeader(string fileName, DocumentType type, string key, string recipient, decimal totalAmount)
     {
         var header = _reader.Read(ToStream(Samples.Read(fileName)));
 
-        header.Should().Be(new DocumentHeader(type, key, IssuedAt, "11222333000181", "PE", totalAmount));
+        header.Should().Be(new DocumentHeader(type, key, IssuedAt, "11222333000181", "PE", recipient, totalAmount));
+    }
+
+    [Test]
+    public void Read_NfseWithoutTaker_ReturnsNoRecipient()
+    {
+        var xml = Samples.Read("nfse.xml").Replace("<CPF>98765432100</CPF>", "<NIF>123456</NIF>");
+
+        _reader.Read(ToStream(xml)).RecipientCpfCnpj.Should().BeNull();
     }
 
     [Test]

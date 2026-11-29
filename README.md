@@ -9,6 +9,8 @@ API em ASP.NET Core para receber XMLs de NF-e, CT-e e NFS-e (Padrão Nacional) e
 
 ## Como rodar
 
+Os passos 1 a 4 deixam a API no ar. O passo 5 liga o resumo diário, e os passos 6 e 7 usam a API.
+
 ### 1. Baixar o projeto
 
 ```bash
@@ -28,7 +30,7 @@ O painel do RabbitMQ fica em `http://localhost:15672`. O usuário e a senha são
 
 #### Opção B: PostgreSQL e RabbitMQ instalados
 
-Instale o PostgreSQL 15+ e o RabbitMQ 4. A configuração padrão usa `localhost:5432` para o PostgreSQL e `localhost:5672` para o RabbitMQ.
+A configuração de desenvolvimento usa o usuário e a senha padrão de cada um, com o PostgreSQL 15+ em `localhost:5432` e o RabbitMQ 4 em `localhost:5672`.
 
 Se o seu PostgreSQL usa outra porta, outro usuário ou outra senha, guarde a conexão no user-secrets da API e do Worker. O usuário precisa poder criar bancos, porque a aplicação cria o banco na primeira vez:
 
@@ -60,53 +62,83 @@ $key = New-Object byte[] 32
 dotnet user-secrets set "Encryption:XmlKey" ([Convert]::ToBase64String($key)) --project src/FiscalDocuments.Api
 ```
 
-### 4. Rodar o Worker
-
-```bash
-dotnet run --project src/FiscalDocuments.Worker
-```
-
-O Worker cria as tabelas e as filas que usa, se ainda não existirem. Se o RabbitMQ estiver fora do ar, ele espera. Na primeira vez, o `fail` sobre `__EFMigrationsHistory` no log é esperado: o banco ainda está vazio.
-
-### 5. Rodar a API
-
-Em outro terminal:
+### 4. Rodar a API
 
 ```bash
 dotnet run --project src/FiscalDocuments.Api --launch-profile http
 ```
 
-A API sobe em `http://localhost:5251`.
+A API sobe em `http://localhost:5251`, com a descrição OpenAPI em `http://localhost:5251/openapi/v1.json`. Ela cria o banco e as tabelas na primeira vez, e por isso o `fail` sobre `__EFMigrationsHistory` no log é esperado.
+
+A API precisa do PostgreSQL para subir. O RabbitMQ pode subir depois: os eventos ficam guardados no banco até a API conseguir publicar.
+
+### 5. Rodar o Worker
+
+Em outro terminal:
+
+```bash
+dotnet run --project src/FiscalDocuments.Worker
+```
+
+O Worker cria as filas e soma os documentos no resumo diário. Sem ele, a API continua recebendo, listando, alterando e excluindo documentos, e só o resumo fica vazio. Enquanto o Worker não sobe pela primeira vez, a API avisa no log que não conseguiu publicar o outbox. Os eventos esperam no banco e entram no resumo assim que ele sobe.
 
 ### 6. Enviar um documento
 
-Em outro terminal, envie a NF-e de exemplo, com dados fictícios:
+A API só aceita chamadas com um token JWT (ADR 11). Em outro terminal, crie um token de desenvolvimento com os três escopos. No macOS e no Linux:
 
 ```bash
-curl -F "file=@docs/exemplos/nfe.xml" http://localhost:5251/api/documents
+TOKEN=$(dotnet user-jwts create --project src/FiscalDocuments.Api --scope documents:read --scope documents:write --scope documents:delete --output token)
+```
+
+No Windows (PowerShell):
+
+```powershell
+$TOKEN = dotnet user-jwts create --project src/FiscalDocuments.Api --scope documents:read --scope documents:write --scope documents:delete --output token
+```
+
+O token vale por três meses. No Windows, use `curl.exe` nos comandos abaixo, porque no PowerShell 5 o `curl` é outro comando. No mesmo terminal, envie a NF-e de exemplo, com dados fictícios:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -F "file=@docs/exemplos/nfe.xml" http://localhost:5251/api/documents
 ```
 
 Resposta `201 Created`:
 
 ```json
-{"id":"01a227fd-e334-7c80-804c-d74889866e18","type":"Nfe","accessKey":"26260511222333000181550010000001231123456789","created":true}
+{"id":"01a22976-2ed0-759d-bb59-c3113806b4a6","type":"Nfe","accessKey":"26260511222333000181550010000001231123456789","created":true}
 ```
 
 O mesmo arquivo de novo responde `200 OK` com o mesmo `id`. Outro XML com a mesma chave de acesso responde `409 Conflict`. Em `docs/exemplos` também há um CT-e e uma NFS-e.
 
-Em poucos segundos o documento entra no resumo do dia da emissão. Com o Docker:
+Em poucos segundos o documento entra no resumo do dia da emissão:
 
 ```bash
-docker compose exec postgres psql -U postgres -d fiscal_documents -c 'select * from daily_summaries;'
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:5251/api/summaries?date=2026-05-10"
 ```
 
-Sem Docker, rode o mesmo `select` no `psql` do seu PostgreSQL.
+```json
+[{"date":"2026-05-10","type":"Nfe","issuerUf":"PE","count":1,"totalAmount":1500.00}]
+```
 
+### 7. Consultar, alterar e excluir
+
+Troque `<id>` pelo `id` que o envio devolveu:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:5251/api/documents?issuerUf=PE"
+curl -i -H "Authorization: Bearer $TOKEN" http://localhost:5251/api/documents/<id>
 ```
-    Date    | Type | IssuerUf | Count | TotalAmount
-------------+------+----------+-------+-------------
- 2026-05-10 | Nfe  | PE       |     1 |     1500.00
+
+A listagem filtra por `type`, `issuedFrom`, `issuedTo`, `issuerCpfCnpj`, `recipientCpfCnpj` e `issuerUf`, com `page` e `pageSize` (até 100), e mostra o CPF mascarado. O detalhe mostra o CPF inteiro e devolve a versão do documento no cabeçalho `ETag`.
+
+Os dados fiscais não mudam (ADR 12). A alteração troca só o status, de `Received` para `Checked`, e pede no `If-Match` o `ETag` que o detalhe devolveu (no lugar de `753`):
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'If-Match: "753"' -H "Content-Type: application/json" -d '{"status":"Checked"}' http://localhost:5251/api/documents/<id>
+curl -X DELETE -H "Authorization: Bearer $TOKEN" http://localhost:5251/api/documents/<id>
 ```
+
+Com uma versão antiga, a alteração responde `412`. A exclusão guarda o documento: o detalhe passa a responder `410`, e o mesmo XML enviado de novo responde `409`.
 
 ## Mensagens com falha
 
@@ -127,6 +159,7 @@ Sem Docker, rode o mesmo `rabbitmq-plugins enable` (no Windows, pelo RabbitMQ Co
 | `ConnectionStrings:FiscalDocuments` | `ConnectionStrings__FiscalDocuments` | API e Worker | `appsettings.Development.json` ou user-secrets |
 | `ConnectionStrings:RabbitMq` | `ConnectionStrings__RabbitMq` | API e Worker | `appsettings.Development.json` ou user-secrets |
 | `Encryption:XmlKey` | `Encryption__XmlKey` | API | user-secrets (obrigatória) |
+| `Authentication:Schemes:Bearer:Authority` e `ValidAudiences` | `Authentication__Schemes__Bearer__Authority` | API | `appsettings.Development.json` e `dotnet user-jwts` |
 
 Fora do desenvolvimento, use as variáveis de ambiente.
 
@@ -136,16 +169,16 @@ Fora do desenvolvimento, use as variáveis de ambiente.
 dotnet test
 ```
 
-Com Docker, os testes sobem o próprio PostgreSQL e o próprio RabbitMQ.
+Os testes criam a própria chave de cifra e os próprios tokens, e não dependem dos passos 3 e 6. Com Docker, também sobem o próprio PostgreSQL e o próprio RabbitMQ.
 
-Sem Docker, usam o PostgreSQL e o RabbitMQ locais, no banco `fiscal_documents_tests` e no vhost `fiscal-tests`, para não misturar com o banco e as filas do Worker. Antes da primeira execução, crie o vhost (no Windows, pelo RabbitMQ Command Prompt). Se o seu usuário não for `guest`, troque no segundo comando:
+Sem Docker, usam o PostgreSQL e o RabbitMQ locais com as conexões do `appsettings.Development.json`, no banco `fiscal_documents_tests` e no vhost `fiscal-tests`, para não misturar com o banco e as filas do Worker. Antes da primeira execução, crie o vhost (no Windows, pelo RabbitMQ Command Prompt). Troque `<usuario>` pelo usuário do seu RabbitMQ:
 
 ```bash
 rabbitmqctl add_vhost fiscal-tests
-rabbitmqctl set_permissions -p fiscal-tests guest ".*" ".*" ".*"
+rabbitmqctl set_permissions -p fiscal-tests <usuario> ".*" ".*" ".*"
 ```
 
-Opcional: para usar outros servidores, defina `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões.
+Se o seu PostgreSQL ou RabbitMQ usa outro usuário ou outra senha, os testes não leem o user-secrets: defina `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões. Use um banco só para os testes, porque cada execução apaga os documentos dele.
 
 ## Decisões de arquitetura
 
@@ -163,17 +196,20 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [8](docs/adr/0008-identificar-o-documento-no-evento-pelo-id.md) | Identificar o documento no evento pelo id | O evento leva id, tipo, data de emissão, UF do emitente e valor, sem a chave de acesso nem o emitente |
 | [9](docs/adr/0009-montar-o-resumo-diario-num-worker.md) | Montar o resumo diário num Worker | Segundo processo do mesmo sistema, com o mesmo banco. Fila durável, dia da emissão no fuso do documento, soma num único comando e cada documento somado uma vez só |
 | [10](docs/adr/0010-tratar-falhas-no-consumo-do-resumo.md) | Tratar falhas no consumo do resumo | Três esperas em filas do RabbitMQ (10 segundos, 1 minuto e 5 minutos) e depois a fila de erro. Só o consumo tenta de novo, e o Worker espera o RabbitMQ na subida |
+| [11](docs/adr/0011-autenticar-com-jwt.md) | Autenticar com JWT | A API valida o token e o escopo: `documents:read` para consultar, `documents:write` para enviar e alterar, e `documents:delete` para excluir |
+| [12](docs/adr/0012-manter-o-documento-imutavel-e-excluir-sem-apagar.md) | Manter o documento imutável e excluir sem apagar | Só o status interno muda, com ETag e If-Match. A exclusão guarda a linha, e o detalhe de um excluído responde 410 |
+| [13](docs/adr/0013-guardar-o-destinatario-do-documento.md) | Guardar o destinatário do documento | O CPF/CNPJ de quem recebe a nota (`dest` ou `toma`) é gravado e filtrável, para achar as notas que emitiram para um cliente |
 
 ## Dados sensíveis
 
-CPF, nome e endereço de pessoa física são dados pessoais pela LGPD. Guardar o documento fiscal é obrigação legal (art. 7º, II), então o XML fica inteiro e protegido assim:
+CPF, nome e endereço de pessoa física são dados pessoais pela LGPD (Lei 13.709/2018). O documento fiscal precisa ser guardado até a prescrição dos tributos (art. 195 do Código Tributário Nacional), e a LGPD permite tratar dados pessoais para cumprir uma obrigação legal (art. 7º, II). Por isso o XML fica inteiro e protegido assim:
 
 - cifrado com AES-256-GCM, com o tipo e a chave de acesso como dado associado;
 - numa tabela própria, que consultas e listagens não leem;
 - com a chave de cifra fora do repositório, no user-secrets ou numa variável de ambiente;
 - fora dos logs, que registram só o nome de cada comando e os ids do documento e do evento.
 
-O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que podem trazer CPF (ADR 8). O CNPJ ou CPF do emitente fica numa coluna sem cifra, porque a listagem vai filtrar por ele.
+O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que podem trazer CPF (ADR 8). O CPF ou CNPJ do emitente e do destinatário fica em colunas sem cifra, porque a listagem filtra por eles. Na listagem, o CPF aparece mascarado (`***.456.789-**`, o formato da CGU) e só o detalhe mostra o número inteiro (ADR 13).
 
 ## Possíveis melhorias
 
@@ -181,6 +217,10 @@ O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que p
 - XMLs num armazenamento de objetos, como o S3.
 - Aceitar eventos dos documentos, como o cancelamento.
 - Conferir o dígito verificador da chave de acesso.
+- Restaurar um documento excluído, com `POST /api/documents/{id}/restore` e o escopo `documents:delete`.
+- Separar os documentos por escritório de contabilidade, com o escritório no token, o índice único e o resumo por escritório. Hoje cada instalação atende um escritório (ADR 11).
+- Um provedor de identidade no `docker-compose.yml`, como o Keycloak, no lugar do `dotnet user-jwts`.
+- Gravar o remetente e o tomador do CT-e, para achar o frete pago por um cliente (ADR 13).
 - Alarme quando chegar mensagem na fila de erro.
 - Variação aleatória (jitter) nas esperas, para mensagens que falharam juntas não voltarem todas ao mesmo tempo.
 - Uma tarefa diária que apague os eventos já enviados do outbox e os registros antigos dos documentos já somados no resumo.

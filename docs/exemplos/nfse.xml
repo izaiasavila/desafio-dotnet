@@ -9,6 +9,9 @@
     <DPS>
       <infDPS>
         <dhEmi>2026-05-10T14:30:00-03:00</dhEmi>
+        <toma>
+          <CPF>98765432100</CPF>
+        </toma>
         <valores>
           <vServPrest>
             <vServ>800.00</vServ>

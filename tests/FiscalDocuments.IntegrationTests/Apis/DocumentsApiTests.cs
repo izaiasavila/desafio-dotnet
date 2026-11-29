@@ -1,10 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 using DotNet.Testcontainers.Builders;
+
+using FiscalDocuments.Api.Apis;
 
 using FiscalDocuments.Application;
 using FiscalDocuments.Application.IntegrationEvents;
@@ -19,12 +22,15 @@ using FiscalDocuments.Worker.Consumers;
 using FluentAssertions;
 
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 
 using Npgsql;
 
@@ -44,9 +50,20 @@ public class DocumentsApiTests
     private const string OutboxKey = "26260511222333000181550010000001271123456783";
     private const string PublishedKey = "26260511222333000181550010000001281123456784";
     private const string UnroutedKey = "26260511222333000181550010000001291123456785";
+    private const string ListedKey = "26260511222333000181550010000001301123456781";
+    private const string OtherListedKey = "26260511222333000181550010000001311123456782";
+    private const string RecipientKey = "26260511222333000181550010000001321123456783";
+    private const string AlphanumericRecipientKey = "26260511222333000181550010000001331123456784";
+    private const string DetailKey = "26260511222333000181550010000001341123456785";
+    private const string DeletedKey = "26260511222333000181550010000001351123456786";
+    private const string StatusKey = "26260511222333000181550010000001361123456787";
+    private const string DeletedStatusKey = "26260511222333000181550010000001371123456788";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
+
+    // Os tokens dos testes são assinados com esta chave, no lugar da chave do dotnet user-jwts
+    private static readonly byte[] SigningKey = RandomNumberGenerator.GetBytes(32);
 
     private PostgreSqlContainer? _postgres;
     private RabbitMqContainer? _rabbitMq;
@@ -64,13 +81,17 @@ public class DocumentsApiTests
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
             .UseSetting("ConnectionStrings:FiscalDocuments", _postgresConnection)
             .UseSetting("ConnectionStrings:RabbitMq", _rabbitMqConnection)
-            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
+            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)))
+            .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Issuer", "dotnet-user-jwts")
+            .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Value", Convert.ToBase64String(SigningKey)));
         _client = _factory.CreateClient();
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write} {Scopes.Delete}"));
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>();
-        await context.Documents.ExecuteDeleteAsync();
+        // Inclui os excluídos, que o filtro global esconde
+        await context.Documents.IgnoreQueryFilters().ExecuteDeleteAsync();
         await context.OutboxMessages.ExecuteDeleteAsync();
         await context.DailySummaries.ExecuteDeleteAsync();
         await context.SummarizedDocuments.ExecuteDeleteAsync();
@@ -261,6 +282,30 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Summaries_ByDateAndUf_ReturnsTheTotals()
+    {
+        var date = new DateOnly(2026, 1, 6);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var summaries = scope.ServiceProvider.GetRequiredService<IDailySummaryRepository>();
+            await summaries.AddAsync(Guid.CreateVersion7(), date, DocumentType.Nfe, "SE", 100.00m, CancellationToken.None);
+            await summaries.AddAsync(Guid.CreateVersion7(), date, DocumentType.Nfe, "SE", 50.00m, CancellationToken.None);
+        }
+
+        var items = await _client.GetFromJsonAsync<List<SummaryBody>>("/api/summaries?date=2026-01-06&issuerUf=se");
+
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Type = "Nfe", IssuerUf = "SE", Count = 2, TotalAmount = 150.00m });
+    }
+
+    [Test]
+    public async Task Summaries_WithoutDate_ReturnsBadRequest()
+    {
+        var response = await _client.GetAsync("/api/summaries");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Test]
     public void Startup_WithoutEncryptionKey_Fails()
     {
         using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("Encryption:XmlKey", ""));
@@ -282,6 +327,199 @@ public class DocumentsApiTests
 
         consumer.ExecuteTask!.IsCompleted.Should().BeFalse();
         await consumer.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task Upload_WithoutToken_ReturnsUnauthorized()
+    {
+        using var client = _factory.CreateClient();
+
+        var response = await client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Test]
+    public async Task Upload_WithoutWriteScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("documents:read"));
+
+        var response = await client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Test]
+    public async Task List_FilteredByUf_PagesTheDocuments()
+    {
+        // Só os documentos deste teste têm emitente em MS
+        await _client.PostAsync("/api/documents", Form(Nfe(ListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+        await _client.PostAsync("/api/documents", Form(Nfe(OtherListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+
+        var first = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=ms&pageSize=1");
+        var second = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=ms&pageSize=1&page=2");
+
+        first.Should().BeEquivalentTo(new { Page = 1, PageSize = 1, TotalCount = 2 });
+        second!.Items.Should().ContainSingle();
+        first!.Items.Concat(second.Items).Select(d => d.AccessKey).Should().BeEquivalentTo([ListedKey, OtherListedKey]);
+    }
+
+    [Test]
+    public async Task List_IssuedAfterTheDocuments_ReturnsEmpty()
+    {
+        await _client.PostAsync("/api/documents", Form(Nfe(ListedKey).Replace("<UF>PE</UF>", "<UF>MS</UF>")));
+
+        // A NF-e de exemplo foi emitida em 2026-05-10
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=MS&issuedFrom=2026-05-11");
+
+        page!.TotalCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task List_FilteredByRecipient_ReturnsTheDocumentsIssuedToThem()
+    {
+        // Só a nota deste teste foi emitida para este CNPJ
+        await _client.PostAsync("/api/documents", Form(Nfe(RecipientKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CNPJ>98765432000198</CNPJ>")));
+
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?recipientCpfCnpj=98.765.432/0001-98");
+
+        page!.Items.Should().ContainSingle().Which.AccessKey.Should().Be(RecipientKey);
+    }
+
+    [Test]
+    public async Task List_FilteredByAlphanumericCnpj_ReturnsTheDocument()
+    {
+        // Exemplo oficial da Receita para o CNPJ alfanumérico; o filtro vem formatado e em minúsculas
+        await _client.PostAsync("/api/documents", Form(Nfe(AlphanumericRecipientKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CNPJ>12ABC34501DE35</CNPJ>")));
+
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?recipientCpfCnpj=12.abc.345/01de-35");
+
+        page!.Items.Should().ContainSingle().Which.AccessKey.Should().Be(AlphanumericRecipientKey);
+    }
+
+    [Test]
+    public async Task Get_SavedDocument_ReturnsTheFieldsAndTheVersion()
+    {
+        // Destinatário pessoa física: o detalhe mostra o CPF inteiro, a listagem não
+        var upload = await _client.PostAsync("/api/documents", Form(Nfe(DetailKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CPF>98765432100</CPF>")));
+        var saved = await upload.Content.ReadFromJsonAsync<DocumentBody>();
+
+        var response = await _client.GetAsync($"/api/documents/{saved!.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.ETag.Should().NotBeNull();
+        (await response.Content.ReadFromJsonAsync<DetailBody>()).Should().BeEquivalentTo(new
+        {
+            saved.Id,
+            AccessKey = DetailKey,
+            IssuerCpfCnpj = "11222333000181",
+            RecipientCpfCnpj = "98765432100",
+            TotalAmount = 1500.00m,
+        });
+    }
+
+    [Test]
+    public async Task Delete_SavedDocument_KeepsItOutOfTheApi()
+    {
+        var xml = Nfe(DeletedKey).Replace("<UF>PE</UF>", "<UF>TO</UF>");
+        var saved = await (await _client.PostAsync("/api/documents", Form(xml))).Content.ReadFromJsonAsync<DocumentBody>();
+
+        var deleted = await _client.DeleteAsync($"/api/documents/{saved!.Id}");
+        var deletedAgain = await _client.DeleteAsync($"/api/documents/{saved.Id}");
+        var detail = await _client.GetAsync($"/api/documents/{saved.Id}");
+        var list = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=TO");
+        var resent = await _client.PostAsync("/api/documents", Form(xml));
+
+        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deletedAgain.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        detail.StatusCode.Should().Be(HttpStatusCode.Gone);
+        list!.TotalCount.Should().Be(0);
+        resent.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Test]
+    public async Task Patch_WithTheCurrentVersion_ChangesOnlyTheStatus()
+    {
+        var saved = await (await _client.PostAsync("/api/documents", Form(Nfe(StatusKey)))).Content.ReadFromJsonAsync<DocumentBody>();
+        var read = await _client.GetAsync($"/api/documents/{saved!.Id}");
+
+        var changed = await Patch(saved.Id, "Checked", read.Headers.ETag);
+        var stale = await Patch(saved.Id, "Received", read.Headers.ETag);
+        var detail = await _client.GetFromJsonAsync<DetailBody>($"/api/documents/{saved.Id}");
+
+        changed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        changed.Headers.ETag.Should().NotBe(read.Headers.ETag);
+        stale.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
+        detail.Should().BeEquivalentTo(new { Status = "Checked", AccessKey = StatusKey, TotalAmount = 1500.00m });
+    }
+
+    [Test]
+    public async Task Patch_WithoutIfMatch_ReturnsPreconditionRequired()
+    {
+        var response = await Patch(Guid.CreateVersion7(), "Checked", etag: null);
+
+        response.StatusCode.Should().Be((HttpStatusCode)StatusCodes.Status428PreconditionRequired);
+    }
+
+    [Test]
+    public async Task Patch_DeletedDocument_ReturnsGone()
+    {
+        var saved = await (await _client.PostAsync("/api/documents", Form(Nfe(DeletedStatusKey)))).Content.ReadFromJsonAsync<DocumentBody>();
+        var read = await _client.GetAsync($"/api/documents/{saved!.Id}");
+        await _client.DeleteAsync($"/api/documents/{saved.Id}");
+
+        var response = await Patch(saved.Id, "Checked", read.Headers.ETag);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Test]
+    public async Task Delete_UnknownId_ReturnsNotFound()
+    {
+        var response = await _client.DeleteAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Test]
+    public async Task Delete_WithoutDeleteScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write}"));
+
+        var response = await client.DeleteAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Test]
+    public async Task Get_UnknownId_ReturnsNotFound()
+    {
+        var response = await _client.GetAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [TestCase("pageSize=101")]
+    [TestCase("page=0")]
+    [TestCase("issuedFrom=2026-05-11&issuedTo=2026-05-10")]
+    public async Task List_InvalidQuery_ReturnsBadRequest(string query)
+    {
+        var response = await _client.GetAsync($"/api/documents?{query}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Test]
+    public async Task List_WithoutReadScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
+
+        var response = await client.GetAsync("/api/documents");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Test]
@@ -494,6 +732,26 @@ public class DocumentsApiTests
 
     private Task<IConnection> ConnectAsync() => new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
 
+    // Mesmo emissor e público que o dotnet user-jwts usa em desenvolvimento
+    private static string Token(string scope) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    {
+        Issuer = "dotnet-user-jwts",
+        Audience = "http://localhost:5251",
+        Claims = new Dictionary<string, object> { ["scope"] = scope },
+        SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(SigningKey), SecurityAlgorithms.HmacSha256),
+    });
+
+    private Task<HttpResponseMessage> Patch(Guid id, string status, EntityTagHeaderValue? etag)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/documents/{id}") { Content = JsonContent.Create(new { status }) };
+        if (etag is not null)
+        {
+            request.Headers.IfMatch.Add(etag);
+        }
+
+        return _client.SendAsync(request);
+    }
+
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco
     private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);
 
@@ -506,4 +764,10 @@ public class DocumentsApiTests
     }
 
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
+
+    private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount, string Status);
+
+    private sealed record SummaryBody(string Type, string IssuerUf, int Count, decimal TotalAmount);
+
+    private sealed record PageBody(List<DocumentBody> Items, int Page, int PageSize, int TotalCount);
 }
