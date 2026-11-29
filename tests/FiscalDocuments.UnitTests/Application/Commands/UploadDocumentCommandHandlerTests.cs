@@ -15,8 +15,8 @@ namespace FiscalDocuments.UnitTests.Application.Commands;
 
 public class UploadDocumentCommandHandlerTests
 {
-    private const string NfeKey = "35260511222333000181550010000001231123456789";
-    private static readonly byte[] Nfe = Encoding.UTF8.GetBytes($"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{NfeKey}"/></NFe></nfeProc>""");
+    private const string NfeKey = "26260511222333000181550010000001231123456789";
+    private static readonly byte[] Nfe = Encoding.UTF8.GetBytes(Samples.Read("nfe.xml"));
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
 
     private IDocumentRepository _documents = null!;
@@ -39,14 +39,14 @@ public class UploadDocumentCommandHandlerTests
         var result = await _handler.Handle(new UploadDocumentCommand(Nfe), CancellationToken.None);
 
         result.Should().BeEquivalentTo(new { Type = DocumentType.Nfe, AccessKey = NfeKey, Created = true });
-        _documents.Received(1).Add(Arg.Is<Document>(d => d.AccessKey == NfeKey && d.ReceivedAt == Now), Nfe);
+        _documents.Received(1).Add(Arg.Is<Document>(d => d.AccessKey == NfeKey && d.TotalAmount == 1500.00m && d.ReceivedAt == Now), Nfe);
         await _documents.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Test]
     public async Task Handle_SameXmlAgain_ReturnsTheSavedDocument()
     {
-        var saved = Document.Receive(DocumentType.Nfe, NfeKey, Nfe, Now);
+        var saved = Saved(Nfe);
         _documents.GetByAccessKeyAsync(DocumentType.Nfe, NfeKey, Arg.Any<CancellationToken>()).Returns(saved);
 
         var result = await _handler.Handle(new UploadDocumentCommand(Nfe), CancellationToken.None);
@@ -58,7 +58,7 @@ public class UploadDocumentCommandHandlerTests
     [Test]
     public async Task Handle_OtherXmlWithTheSameKey_ThrowsConflict()
     {
-        var saved = Document.Receive(DocumentType.Nfe, NfeKey, "<outro/>"u8.ToArray(), Now);
+        var saved = Saved("<outro/>"u8.ToArray());
         _documents.GetByAccessKeyAsync(DocumentType.Nfe, NfeKey, Arg.Any<CancellationToken>()).Returns(saved);
 
         var act = () => _handler.Handle(new UploadDocumentCommand(Nfe), CancellationToken.None);
@@ -69,7 +69,7 @@ public class UploadDocumentCommandHandlerTests
     [Test]
     public async Task Handle_SameXmlSavedAtTheSameTime_ReturnsTheSavedDocument()
     {
-        var saved = Document.Receive(DocumentType.Nfe, NfeKey, Nfe, Now);
+        var saved = Saved(Nfe);
         _documents.GetByAccessKeyAsync(DocumentType.Nfe, NfeKey, Arg.Any<CancellationToken>()).Returns((Document?)null, saved);
         _documents.UnitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new DuplicateKeyException(new Exception()));
 
@@ -86,4 +86,7 @@ public class UploadDocumentCommandHandlerTests
         await act.Should().ThrowAsync<InvalidDocumentException>();
         _documents.DidNotReceive().Add(Arg.Any<Document>(), Arg.Any<byte[]>());
     }
+
+    private static Document Saved(byte[] xml) =>
+        Document.Receive(DocumentType.Nfe, NfeKey, Now, "11222333000181", "PE", 1500.00m, xml, Now);
 }

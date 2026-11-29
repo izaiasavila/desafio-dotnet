@@ -1,0 +1,18 @@
+<cteProc xmlns="http://www.portalfiscal.inf.br/cte">
+  <CTe>
+    <infCte Id="CTe26260511222333000181570010000000101112233442">
+      <ide>
+        <dhEmi>2026-05-10T14:30:00-03:00</dhEmi>
+      </ide>
+      <emit>
+        <CNPJ>11222333000181</CNPJ>
+        <enderEmit>
+          <UF>PE</UF>
+        </enderEmit>
+      </emit>
+      <vPrest>
+        <vTPrest>320.50</vTPrest>
+      </vPrest>
+    </infCte>
+  </CTe>
+</cteProc>

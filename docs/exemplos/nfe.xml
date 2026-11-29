@@ -1,1 +1,20 @@
-<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe35260511222333000181550010000001231123456789"/></NFe></nfeProc>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe">
+  <NFe>
+    <infNFe Id="NFe26260511222333000181550010000001231123456789">
+      <ide>
+        <dhEmi>2026-05-10T14:30:00-03:00</dhEmi>
+      </ide>
+      <emit>
+        <CNPJ>11222333000181</CNPJ>
+        <enderEmit>
+          <UF>PE</UF>
+        </enderEmit>
+      </emit>
+      <total>
+        <ICMSTot>
+          <vNF>1500.00</vNF>
+        </ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+</nfeProc>

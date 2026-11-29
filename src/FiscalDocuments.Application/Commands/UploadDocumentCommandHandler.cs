@@ -13,7 +13,15 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
     {
         using var stream = new MemoryStream(command.Xml);
         var header = reader.Read(stream);
-        var received = Document.Receive(header.Type, header.AccessKey, command.Xml, clock.GetUtcNow());
+        var received = Document.Receive(
+            header.Type,
+            header.AccessKey,
+            header.IssuedAt,
+            header.IssuerCpfCnpj,
+            header.IssuerUf,
+            header.TotalAmount,
+            command.Xml,
+            clock.GetUtcNow());
 
         var existing = await documents.GetByAccessKeyAsync(received.Type, received.AccessKey, cancellationToken);
 

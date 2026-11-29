@@ -25,9 +25,10 @@ namespace FiscalDocuments.IntegrationTests.Apis;
 
 public class DocumentsApiTests
 {
-    private const string NfeKey = "35260511222333000181550010000001231123456789";
-    private const string ResentKey = "35260511222333000181550010000001241123456780";
-    private const string ConflictKey = "35260511222333000181550010000001251123456781";
+    private const string NfeKey = "26260511222333000181550010000001231123456789";
+    private const string ResentKey = "26260511222333000181550010000001241123456780";
+    private const string ConflictKey = "26260511222333000181550010000001251123456781";
+    private const string FieldsKey = "26260511222333000181550010000001261123456782";
 
     private PostgreSqlContainer? _postgres;
     private WebApplicationFactory<Program> _factory = null!;
@@ -77,6 +78,26 @@ public class DocumentsApiTests
 
         content!.Ciphertext.Should().NotEqual(xml);
         protector.Unprotect(new EncryptedXml(content.Ciphertext, content.Nonce, content.Tag), $"Nfe:{NfeKey}").Should().Equal(xml);
+    }
+
+    [Test]
+    public async Task Upload_Nfe_SavesTheDocumentFields()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(FieldsKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        using var scope = _factory.Services.CreateScope();
+        var document = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(body!.Id);
+
+        document.Should().BeEquivalentTo(new
+        {
+            IssuedAt = new DateTimeOffset(2026, 5, 10, 17, 30, 0, TimeSpan.Zero),
+            IssuerCpfCnpj = "11222333000181",
+            IssuerUf = "PE",
+            TotalAmount = 1500.00m,
+        });
     }
 
     [Test]
@@ -157,8 +178,8 @@ public class DocumentsApiTests
         }
     }
 
-    private static string Nfe(string key) =>
-        $"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{key}"/></NFe></nfeProc>""";
+    // Cada teste usa a própria chave, porque todos gravam no mesmo banco
+    private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);
 
     private static MultipartFormDataContent Form(string xml)
     {
