@@ -38,13 +38,18 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
             query = query.Where(d => d.IssuerUf == uf);
         }
 
+        if (filter.RecipientCpfCnpj is { } recipient)
+        {
+            query = query.Where(d => d.RecipientCpfCnpj == recipient);
+        }
+
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
             .OrderByDescending(d => d.IssuedAt)
             .ThenByDescending(d => d.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(d => new DocumentListItem(d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.TotalAmount, d.ReceivedAt))
+            .Select(d => new DocumentListItem(d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt))
             .ToListAsync(cancellationToken);
 
         return new DocumentPage(items, page, pageSize, totalCount);

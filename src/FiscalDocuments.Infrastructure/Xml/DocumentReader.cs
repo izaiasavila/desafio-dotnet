@@ -36,11 +36,12 @@ public sealed class DocumentReader : IDocumentReader
         // NF-e:  <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe + chave de 44">
         // CT-e:  <cteProc xmlns="http://www.portalfiscal.inf.br/cte"><CTe><infCte Id="CTe + chave de 44">
         // NFS-e: <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS + chave de 50">
-        var (type, infoTag, idPattern, totalTag) = (root.Name.NamespaceName, root.Name.LocalName) switch
+        // Quem recebe a nota: o destinatário na NF-e e no CT-e, o tomador do serviço na NFS-e
+        var (type, infoTag, idPattern, totalTag, recipientTag) = (root.Name.NamespaceName, root.Name.LocalName) switch
         {
-            (NfeNamespace, "nfeProc") => (DocumentType.Nfe, "infNFe", $"^NFe({NfeCteKey})$", "vNF"),
-            (CteNamespace, "cteProc") => (DocumentType.Cte, "infCte", $"^CTe({NfeCteKey})$", "vTPrest"),
-            (NfseNamespace, "NFSe") => (DocumentType.Nfse, "infNFSe", $"^NFS({NfseKey})$", "vServ"),
+            (NfeNamespace, "nfeProc") => (DocumentType.Nfe, "infNFe", $"^NFe({NfeCteKey})$", "vNF", "dest"),
+            (CteNamespace, "cteProc") => (DocumentType.Cte, "infCte", $"^CTe({NfeCteKey})$", "vTPrest", "dest"),
+            (NfseNamespace, "NFSe") => (DocumentType.Nfse, "infNFSe", $"^NFS({NfseKey})$", "vServ", "toma"),
             _ => throw new InvalidDocumentException($"Documento não suportado: {root.Name.LocalName}"),
         };
 
@@ -59,6 +60,9 @@ public sealed class DocumentReader : IDocumentReader
         var uf = emit?.Descendants(ns + "UF").FirstOrDefault();
         var issuedAt = info.Descendants(ns + "dhEmi").FirstOrDefault();
         var total = info.Descendants(ns + totalTag).FirstOrDefault();
+        // A NFS-e pode não identificar o tomador, ou identificá-lo só pelo número estrangeiro
+        var recipientNode = info.Descendants(ns + recipientTag).FirstOrDefault();
+        var recipient = recipientNode?.Element(ns + "CNPJ") ?? recipientNode?.Element(ns + "CPF");
 
         if (issuer is null || uf is null || issuedAt is null || total is null)
         {
@@ -68,7 +72,7 @@ public sealed class DocumentReader : IDocumentReader
         try
         {
             // Os casts do XElement usam os formatos do XSD: data com fuso e decimal com ponto
-            return new DocumentHeader(type, match.Groups[1].Value, (DateTimeOffset)issuedAt, issuer.Value, uf.Value, (decimal)total);
+            return new DocumentHeader(type, match.Groups[1].Value, (DateTimeOffset)issuedAt, issuer.Value, uf.Value, recipient?.Value, (decimal)total);
         }
         catch (FormatException)
         {

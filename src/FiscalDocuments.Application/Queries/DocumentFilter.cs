@@ -7,4 +7,5 @@ public sealed record DocumentFilter(
     DateOnly? IssuedFrom,
     DateOnly? IssuedTo,
     string? IssuerCpfCnpj,
-    string? IssuerUf);
+    string? IssuerUf,
+    string? RecipientCpfCnpj);

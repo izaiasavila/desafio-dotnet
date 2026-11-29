@@ -94,5 +94,5 @@ public class UploadDocumentCommandHandlerTests
     }
 
     private static Document Saved(byte[] xml) =>
-        Document.Receive(DocumentType.Nfe, NfeKey, Now, "11222333000181", "PE", 1500.00m, xml, Now);
+        Document.Receive(DocumentType.Nfe, NfeKey, Now, "11222333000181", "PE", "12345678000195", 1500.00m, xml, Now);
 }

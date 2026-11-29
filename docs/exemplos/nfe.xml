@@ -10,6 +10,9 @@
           <UF>PE</UF>
         </enderEmit>
       </emit>
+      <dest>
+        <CNPJ>12345678000195</CNPJ>
+      </dest>
       <total>
         <ICMSTot>
           <vNF>1500.00</vNF>

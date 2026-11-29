@@ -12,6 +12,7 @@ public sealed class Document
     public DateTimeOffset IssuedAt { get; private set; }
     public string IssuerCpfCnpj { get; private set; } = "";
     public string IssuerUf { get; private set; } = "";
+    public string? RecipientCpfCnpj { get; private set; }
     public decimal TotalAmount { get; private set; }
     public string XmlHash { get; private set; } = "";
     public DateTimeOffset ReceivedAt { get; private set; }
@@ -22,6 +23,7 @@ public sealed class Document
         DateTimeOffset issuedAt,
         string issuerCpfCnpj,
         string issuerUf,
+        string? recipientCpfCnpj,
         decimal totalAmount,
         byte[] xml,
         DateTimeOffset now) => new()
@@ -33,6 +35,7 @@ public sealed class Document
             IssuedAt = issuedAt.ToUniversalTime(),
             IssuerCpfCnpj = issuerCpfCnpj,
             IssuerUf = issuerUf,
+            RecipientCpfCnpj = recipientCpfCnpj,
             TotalAmount = totalAmount,
             XmlHash = Convert.ToHexStringLower(SHA256.HashData(xml)),
             ReceivedAt = now,

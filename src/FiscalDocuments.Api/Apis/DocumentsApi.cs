@@ -40,13 +40,13 @@ public static class DocumentsApi
             return TypedResults.Problem("issuedFrom não pode ser depois de issuedTo", statusCode: StatusCodes.Status400BadRequest);
         }
 
-        // Aceita o CNPJ com pontuação, como aparece no documento impresso
         var filter = new DocumentFilter(
             request.Type,
             request.IssuedFrom,
             request.IssuedTo,
-            request.IssuerCpfCnpj is null ? null : string.Concat(request.IssuerCpfCnpj.Where(char.IsAsciiDigit)),
-            request.IssuerUf?.ToUpperInvariant());
+            request.IssuerCpfCnpj is null ? null : CpfCnpj.Normalize(request.IssuerCpfCnpj),
+            request.IssuerUf?.ToUpperInvariant(),
+            request.RecipientCpfCnpj is null ? null : CpfCnpj.Normalize(request.RecipientCpfCnpj));
 
         return TypedResults.Ok(await mediator.Send(new ListDocumentsQuery(filter, request.Page, request.PageSize), cancellationToken));
     }

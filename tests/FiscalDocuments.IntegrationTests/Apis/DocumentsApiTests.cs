@@ -51,6 +51,8 @@ public class DocumentsApiTests
     private const string UnroutedKey = "26260511222333000181550010000001291123456785";
     private const string ListedKey = "26260511222333000181550010000001301123456781";
     private const string OtherListedKey = "26260511222333000181550010000001311123456782";
+    private const string RecipientKey = "26260511222333000181550010000001321123456783";
+    private const string AlphanumericRecipientKey = "26260511222333000181550010000001331123456784";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -342,6 +344,28 @@ public class DocumentsApiTests
         var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=MS&issuedFrom=2026-05-11");
 
         page!.TotalCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task List_FilteredByRecipient_ReturnsTheDocumentsIssuedToThem()
+    {
+        // Só a nota deste teste foi emitida para este CNPJ
+        await _client.PostAsync("/api/documents", Form(Nfe(RecipientKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CNPJ>98765432000198</CNPJ>")));
+
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?recipientCpfCnpj=98.765.432/0001-98");
+
+        page!.Items.Should().ContainSingle().Which.AccessKey.Should().Be(RecipientKey);
+    }
+
+    [Test]
+    public async Task List_FilteredByAlphanumericCnpj_ReturnsTheDocument()
+    {
+        // Exemplo oficial da Receita para o CNPJ alfanumérico; o filtro vem formatado e em minúsculas
+        await _client.PostAsync("/api/documents", Form(Nfe(AlphanumericRecipientKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CNPJ>12ABC34501DE35</CNPJ>")));
+
+        var page = await _client.GetFromJsonAsync<PageBody>("/api/documents?recipientCpfCnpj=12.abc.345/01de-35");
+
+        page!.Items.Should().ContainSingle().Which.AccessKey.Should().Be(AlphanumericRecipientKey);
     }
 
     [TestCase("pageSize=101")]

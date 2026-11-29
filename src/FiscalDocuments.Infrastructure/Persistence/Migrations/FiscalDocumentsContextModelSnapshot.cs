@@ -49,6 +49,10 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("RecipientCpfCnpj")
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)");
+
                     b.Property<decimal>("TotalAmount")
                         .HasPrecision(15, 2)
                         .HasColumnType("numeric(15,2)");
@@ -68,6 +72,8 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                     b.HasIndex("IssuedAt", "Id");
 
                     b.HasIndex("IssuerCpfCnpj", "IssuedAt");
+
+                    b.HasIndex("RecipientCpfCnpj", "IssuedAt");
 
                     b.HasIndex("Type", "AccessKey")
                         .IsUnique();

@@ -16,5 +16,6 @@ public sealed record DocumentListItem(
     DateTimeOffset IssuedAt,
     string IssuerCpfCnpj,
     string IssuerUf,
+    string? RecipientCpfCnpj,
     decimal TotalAmount,
     DateTimeOffset ReceivedAt);

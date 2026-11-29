@@ -8,4 +8,5 @@ public sealed record DocumentHeader(
     DateTimeOffset IssuedAt,
     string IssuerCpfCnpj,
     string IssuerUf,
+    string? RecipientCpfCnpj,
     decimal TotalAmount);

@@ -13,5 +13,6 @@ public sealed record ListDocumentsRequest(
     [FromQuery(Name = "issuedTo")][property: Description("Último dia da emissão, em UTC")] DateOnly? IssuedTo = null,
     [FromQuery(Name = "issuerCpfCnpj")][property: Description("CPF ou CNPJ do emitente, com ou sem pontuação")] string? IssuerCpfCnpj = null,
     [FromQuery(Name = "issuerUf")][property: Description("UF do emitente")] string? IssuerUf = null,
+    [FromQuery(Name = "recipientCpfCnpj")][property: Description("CPF ou CNPJ do destinatário, com ou sem pontuação")] string? RecipientCpfCnpj = null,
     [FromQuery(Name = "page")][property: Description("Começa em 1"), DefaultValue(1)] int Page = 1,
     [FromQuery(Name = "pageSize")][property: Description("De 1 a 100"), DefaultValue(20)] int PageSize = 20);

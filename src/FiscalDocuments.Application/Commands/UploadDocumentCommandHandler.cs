@@ -20,6 +20,7 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
             header.IssuedAt,
             header.IssuerCpfCnpj,
             header.IssuerUf,
+            header.RecipientCpfCnpj,
             header.TotalAmount,
             command.Xml,
             clock.GetUtcNow());
