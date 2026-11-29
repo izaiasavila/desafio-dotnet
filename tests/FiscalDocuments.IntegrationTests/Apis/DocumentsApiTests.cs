@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 
 using DotNet.Testcontainers.Builders;
 
 using FiscalDocuments.Infrastructure.Persistence;
+using FiscalDocuments.Infrastructure.Security;
 
 using FluentAssertions;
 
@@ -13,6 +15,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 using Npgsql;
 
@@ -35,8 +38,9 @@ public class DocumentsApiTests
     {
         var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
 
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            builder.UseSetting("ConnectionStrings:FiscalDocuments", connectionString));
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+            .UseSetting("ConnectionStrings:FiscalDocuments", connectionString)
+            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
         _client = _factory.CreateClient();
 
         // O banco local guarda os documentos da execução anterior
@@ -57,7 +61,7 @@ public class DocumentsApiTests
     }
 
     [Test]
-    public async Task Upload_Nfe_SavesTheOriginalXml()
+    public async Task Upload_Nfe_SavesTheXmlEncrypted()
     {
         var response = await _client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
 
@@ -67,8 +71,22 @@ public class DocumentsApiTests
         response.Headers.Location.Should().Be($"/api/documents/{body!.Id}");
 
         using var scope = _factory.Services.CreateScope();
-        var saved = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(body.Id);
-        saved!.Xml.Should().Equal(Encoding.UTF8.GetBytes(Nfe(NfeKey)));
+        var content = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DocumentContents.FindAsync(body.Id);
+        var protector = scope.ServiceProvider.GetRequiredService<IXmlProtector>();
+        var xml = Encoding.UTF8.GetBytes(Nfe(NfeKey));
+
+        content!.Ciphertext.Should().NotEqual(xml);
+        protector.Unprotect(new EncryptedXml(content.Ciphertext, content.Nonce, content.Tag), $"Nfe:{NfeKey}").Should().Equal(xml);
+    }
+
+    [Test]
+    public void Startup_WithoutEncryptionKey_Fails()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("Encryption:XmlKey", ""));
+
+        var act = () => factory.CreateClient();
+
+        act.Should().Throw<OptionsValidationException>();
     }
 
     [Test]

@@ -10,10 +10,12 @@ namespace FiscalDocuments.Infrastructure.Persistence;
 public sealed class FiscalDocumentsContext(DbContextOptions<FiscalDocumentsContext> options) : DbContext(options), IUnitOfWork
 {
     public DbSet<Document> Documents => Set<Document>();
+    public DbSet<DocumentContent> DocumentContents => Set<DocumentContent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new DocumentConfiguration());
+        modelBuilder.ApplyConfiguration(new DocumentContentConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

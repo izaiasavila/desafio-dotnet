@@ -6,7 +6,7 @@ public interface IDocumentRepository
 {
     IUnitOfWork UnitOfWork { get; }
 
-    Document Add(Document document);
+    Document Add(Document document, byte[] xml);
 
     Task<Document?> GetByAccessKeyAsync(DocumentType type, string accessKey, CancellationToken cancellationToken);
 }

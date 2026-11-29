@@ -41,10 +41,6 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<byte[]>("Xml")
-                        .IsRequired()
-                        .HasColumnType("bytea");
-
                     b.Property<string>("XmlHash")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -56,6 +52,37 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("documents", (string)null);
+                });
+
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.DocumentContent", b =>
+                {
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Ciphertext")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Nonce")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Tag")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("DocumentId");
+
+                    b.ToTable("document_contents", (string)null);
+                });
+
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.DocumentContent", b =>
+                {
+                    b.HasOne("FiscalDocuments.Domain.Documents.Document", null)
+                        .WithOne()
+                        .HasForeignKey("FiscalDocuments.Infrastructure.Persistence.DocumentContent", "DocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

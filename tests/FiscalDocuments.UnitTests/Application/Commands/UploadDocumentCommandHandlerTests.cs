@@ -39,7 +39,7 @@ public class UploadDocumentCommandHandlerTests
         var result = await _handler.Handle(new UploadDocumentCommand(Nfe), CancellationToken.None);
 
         result.Should().BeEquivalentTo(new { Type = DocumentType.Nfe, AccessKey = NfeKey, Created = true });
-        _documents.Received(1).Add(Arg.Is<Document>(d => d.AccessKey == NfeKey && d.Xml == Nfe && d.ReceivedAt == Now));
+        _documents.Received(1).Add(Arg.Is<Document>(d => d.AccessKey == NfeKey && d.ReceivedAt == Now), Nfe);
         await _documents.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -52,7 +52,7 @@ public class UploadDocumentCommandHandlerTests
         var result = await _handler.Handle(new UploadDocumentCommand(Nfe), CancellationToken.None);
 
         result.Should().Be(new UploadDocumentResult(saved.Id, DocumentType.Nfe, NfeKey, Created: false));
-        _documents.DidNotReceive().Add(Arg.Any<Document>());
+        _documents.DidNotReceive().Add(Arg.Any<Document>(), Arg.Any<byte[]>());
     }
 
     [Test]
@@ -84,6 +84,6 @@ public class UploadDocumentCommandHandlerTests
         var act = () => _handler.Handle(new UploadDocumentCommand("não é xml"u8.ToArray()), CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidDocumentException>();
-        _documents.DidNotReceive().Add(Arg.Any<Document>());
+        _documents.DidNotReceive().Add(Arg.Any<Document>(), Arg.Any<byte[]>());
     }
 }
