@@ -571,6 +571,30 @@ public class DocumentsApiTests
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
     }
 
+    [Test]
+    public async Task MigrateDatabase_ApiAndWorkerStartingTogether_BothFinish()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(_postgresConnection)
+        {
+            Database = $"fiscal_migration_{Guid.NewGuid():N}",
+        }.ConnectionString;
+        await using var services = new ServiceCollection()
+            .AddDbContext<FiscalDocumentsContext>(options => options.UseNpgsql(connection))
+            .BuildServiceProvider();
+
+        try
+        {
+            var migrate = () => Task.WhenAll(services.MigrateDatabaseAsync(), services.MigrateDatabaseAsync());
+
+            await migrate.Should().NotThrowAsync();
+        }
+        finally
+        {
+            using var scope = services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database.EnsureDeletedAsync();
+        }
+    }
+
     private async Task<string> StartPostgresAsync()
     {
         try

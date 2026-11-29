@@ -4,10 +4,7 @@ using FiscalDocuments.Api.Apis;
 using FiscalDocuments.Application;
 using FiscalDocuments.Infrastructure;
 using FiscalDocuments.Infrastructure.Messaging;
-using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
-
-using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -33,11 +30,7 @@ builder.Services.AddAuthorizationBuilder()
 
 var app = builder.Build();
 
-// Cria ou atualiza as tabelas ao subir; o EF segura um lock no banco para duas instâncias não migrarem juntas
-using (var scope = app.Services.CreateScope())
-{
-    await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database.MigrateAsync();
-}
+await app.Services.MigrateDatabaseAsync();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
