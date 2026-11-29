@@ -5,6 +5,7 @@ using System.Text;
 
 using DotNet.Testcontainers.Builders;
 
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
 
@@ -19,7 +20,10 @@ using Microsoft.Extensions.Options;
 
 using Npgsql;
 
+using RabbitMQ.Client;
+
 using Testcontainers.PostgreSql;
+using Testcontainers.RabbitMq;
 
 namespace FiscalDocuments.IntegrationTests.Apis;
 
@@ -30,8 +34,12 @@ public class DocumentsApiTests
     private const string ConflictKey = "26260511222333000181550010000001251123456781";
     private const string FieldsKey = "26260511222333000181550010000001261123456782";
     private const string OutboxKey = "26260511222333000181550010000001271123456783";
+    private const string PublishedKey = "26260511222333000181550010000001281123456784";
+    private const string UnroutedKey = "26260511222333000181550010000001291123456785";
 
     private PostgreSqlContainer? _postgres;
+    private RabbitMqContainer? _rabbitMq;
+    private string _rabbitMqConnection = "";
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
@@ -39,9 +47,11 @@ public class DocumentsApiTests
     public async Task OneTimeSetUp()
     {
         var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
+        _rabbitMqConnection = Environment.GetEnvironmentVariable("FISCAL_TESTS_RABBITMQ") ?? await StartRabbitMqAsync();
 
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
             .UseSetting("ConnectionStrings:FiscalDocuments", connectionString)
+            .UseSetting("ConnectionStrings:RabbitMq", _rabbitMqConnection)
             .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
         _client = _factory.CreateClient();
 
@@ -61,6 +71,11 @@ public class DocumentsApiTests
         if (_postgres is not null)
         {
             await _postgres.DisposeAsync();
+        }
+
+        if (_rabbitMq is not null)
+        {
+            await _rabbitMq.DisposeAsync();
         }
     }
 
@@ -115,6 +130,37 @@ public class DocumentsApiTests
 
         messages.Where(m => m.Payload.Contains(body!.Id.ToString())).Should().ContainSingle()
             .Which.Type.Should().Be("DocumentReceived");
+    }
+
+    [Test]
+    public async Task Upload_Nfe_PublishesTheEvent()
+    {
+        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        await channel.ExchangeDeclareAsync(OutboxPublisher.Exchange, ExchangeType.Direct, durable: true);
+        var queue = (await channel.QueueDeclareAsync()).QueueName;
+        await channel.QueueBindAsync(queue, OutboxPublisher.Exchange, "DocumentReceived");
+
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(PublishedKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        var message = await WaitForEventAsync(channel, queue, body!.Id);
+        message.BasicProperties.Type.Should().Be("DocumentReceived");
+        message.BasicProperties.ContentType.Should().Be("application/json");
+    }
+
+    [Test]
+    public async Task Upload_WithoutQueue_KeepsTheEventPending()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(UnroutedKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        // Dois ciclos do publicador sem nenhuma fila ligada à exchange
+        await Task.Delay(TimeSpan.FromSeconds(5));
+
+        using var scope = _factory.Services.CreateScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().OutboxMessages.ToListAsync();
+        messages.Single(m => m.Payload.Contains(body!.Id.ToString())).SentAt.Should().BeNull();
     }
 
     [Test]
@@ -193,6 +239,44 @@ public class DocumentsApiTests
                 Database = "fiscal_documents_tests",
             }.ConnectionString;
         }
+    }
+
+    private async Task<string> StartRabbitMqAsync()
+    {
+        try
+        {
+            _rabbitMq = new RabbitMqBuilder("rabbitmq:4-management-alpine").Build();
+            await _rabbitMq.StartAsync();
+            return _rabbitMq.GetConnectionString();
+        }
+        catch (DockerUnavailableException)
+        {
+            // Sem Docker, usa o RabbitMQ local da configuração de desenvolvimento
+            var development = new ConfigurationBuilder().AddJsonFile("appsettings.Development.json").Build();
+            return development.GetConnectionString("RabbitMq")!;
+        }
+    }
+
+    // O publicador roda a cada 2 segundos; eventos de outros testes podem chegar antes
+    private static async Task<BasicGetResult> WaitForEventAsync(IChannel channel, string queue, Guid documentId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var message = await channel.BasicGetAsync(queue, autoAck: true);
+
+            if (message is null)
+            {
+                await Task.Delay(200);
+            }
+            else if (Encoding.UTF8.GetString(message.Body.Span).Contains(documentId.ToString()))
+            {
+                return message;
+            }
+        }
+
+        throw new TimeoutException($"O evento do documento {documentId} não chegou");
     }
 
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco
