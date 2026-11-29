@@ -5,9 +5,14 @@ using System.Text;
 
 using DotNet.Testcontainers.Builders;
 
+using FiscalDocuments.Application;
+using FiscalDocuments.Application.Summaries;
+using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Infrastructure;
 using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
+using FiscalDocuments.Worker.Consumers;
 
 using FluentAssertions;
 
@@ -16,6 +21,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
@@ -39,6 +45,7 @@ public class DocumentsApiTests
 
     private PostgreSqlContainer? _postgres;
     private RabbitMqContainer? _rabbitMq;
+    private string _postgresConnection = "";
     private string _rabbitMqConnection = "";
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
@@ -46,11 +53,11 @@ public class DocumentsApiTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
+        _postgresConnection = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
         _rabbitMqConnection = Environment.GetEnvironmentVariable("FISCAL_TESTS_RABBITMQ") ?? await StartRabbitMqAsync();
 
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
-            .UseSetting("ConnectionStrings:FiscalDocuments", connectionString)
+            .UseSetting("ConnectionStrings:FiscalDocuments", _postgresConnection)
             .UseSetting("ConnectionStrings:RabbitMq", _rabbitMqConnection)
             .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
         _client = _factory.CreateClient();
@@ -60,6 +67,8 @@ public class DocumentsApiTests
         var context = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>();
         await context.Documents.ExecuteDeleteAsync();
         await context.OutboxMessages.ExecuteDeleteAsync();
+        await context.DailySummaries.ExecuteDeleteAsync();
+        await context.SummarizedDocuments.ExecuteDeleteAsync();
     }
 
     [OneTimeTearDown]
@@ -161,6 +170,65 @@ public class DocumentsApiTests
         using var scope = _factory.Services.CreateScope();
         var messages = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().OutboxMessages.ToListAsync();
         messages.Single(m => m.Payload.Contains(body!.Id.ToString())).SentAt.Should().BeNull();
+    }
+
+    [Test]
+    public async Task Upload_WithWorkerRunning_AddsToTheDailySummary()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
+            ["ConnectionStrings:RabbitMq"] = _rabbitMqConnection,
+        }).Build();
+        // Monta o Worker do mesmo jeito que o Program dele
+        await using var worker = new ServiceCollection()
+            .AddLogging()
+            .AddApplication()
+            .AddInfrastructure(configuration)
+            .AddHostedService<DocumentReceivedConsumer>()
+            .BuildServiceProvider();
+        var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
+        await consumer.StartAsync(CancellationToken.None);
+
+        try
+        {
+            // 22h30 em -03:00 já é o dia seguinte em UTC; o resumo tem que contar no dia 2
+            var xml = Samples.Read("nfse.xml")
+                .Replace("2026-05-10T14:30:00-03:00", "2026-01-02T22:30:00-03:00")
+                .Replace("<UF>PE</UF>", "<UF>AC</UF>");
+            await _client.PostAsync("/api/documents", Form(xml));
+
+            var summary = await WaitForSummaryAsync(new DateOnly(2026, 1, 2), "AC");
+            summary.Should().BeEquivalentTo(new { Type = DocumentType.Nfse, Count = 1, TotalAmount = 800.00m });
+        }
+        finally
+        {
+            await consumer.StopAsync(CancellationToken.None);
+            await DeleteWorkerQueueAsync();
+        }
+    }
+
+    [Test]
+    public async Task DailySummary_SameDocumentTwice_CountsOnce()
+    {
+        var documentId = Guid.CreateVersion7();
+        var date = new DateOnly(2026, 1, 3);
+
+        // A segunda chamada é o mesmo evento entregue de novo
+        var added = new List<bool>();
+        for (var i = 0; i < 2; i++)
+        {
+            using var scope = _factory.Services.CreateScope();
+            added.Add(await scope.ServiceProvider.GetRequiredService<IDailySummaryRepository>()
+                .AddAsync(documentId, date, DocumentType.Cte, "RR", 100.00m, CancellationToken.None));
+        }
+
+        added.Should().Equal(true, false);
+
+        using var check = _factory.Services.CreateScope();
+        var summary = await check.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DailySummaries
+            .SingleAsync(s => s.Date == date && s.IssuerUf == "RR");
+        summary.Should().BeEquivalentTo(new { Count = 1, TotalAmount = 100.00m });
     }
 
     [Test]
@@ -277,6 +345,35 @@ public class DocumentsApiTests
         }
 
         throw new TimeoutException($"O evento do documento {documentId} não chegou");
+    }
+
+    private async Task<DailySummary> WaitForSummaryAsync(DateOnly date, string uf)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            using var scope = _factory.Services.CreateScope();
+            var summary = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DailySummaries
+                .SingleOrDefaultAsync(s => s.Date == date && s.IssuerUf == uf);
+
+            if (summary is not null)
+            {
+                return summary;
+            }
+
+            await Task.Delay(200);
+        }
+
+        throw new TimeoutException($"O resumo de {date} em {uf} não apareceu");
+    }
+
+    // A fila do Worker é durável; se ficar, o teste da fila ausente deixa de valer
+    private async Task DeleteWorkerQueueAsync()
+    {
+        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        await channel.QueueDeleteAsync(DocumentReceivedConsumer.Queue);
     }
 
     // Cada teste usa a própria chave, porque todos gravam no mesmo banco

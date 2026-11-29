@@ -97,6 +97,31 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                     b.ToTable("outbox_messages", (string)null);
                 });
 
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.DailySummary", b =>
+                {
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("IssuerUf")
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Date", "Type", "IssuerUf");
+
+                    b.ToTable("daily_summaries", (string)null);
+                });
+
             modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.DocumentContent", b =>
                 {
                     b.Property<Guid>("DocumentId")
@@ -117,6 +142,17 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                     b.HasKey("DocumentId");
 
                     b.ToTable("document_contents", (string)null);
+                });
+
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.SummarizedDocument", b =>
+                {
+                    b.Property<Guid>("DocumentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("DocumentId");
+
+                    b.ToTable("summarized_documents", (string)null);
                 });
 
             modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.DocumentContent", b =>

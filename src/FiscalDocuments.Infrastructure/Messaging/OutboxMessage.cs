@@ -5,7 +5,8 @@ namespace FiscalDocuments.Infrastructure.Messaging;
 
 public sealed class OutboxMessage
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    // O consumidor lê o evento com as mesmas opções
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() },
     };
