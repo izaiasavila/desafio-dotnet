@@ -1,4 +1,5 @@
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.IntegrationEvents;
 using FiscalDocuments.Domain.Documents;
 using FiscalDocuments.Domain.SeedWork;
 
@@ -6,7 +7,7 @@ using MediatR;
 
 namespace FiscalDocuments.Application.Commands;
 
-public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocumentRepository documents, TimeProvider clock)
+public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocumentRepository documents, IOutbox outbox, TimeProvider clock)
     : IRequestHandler<UploadDocumentCommand, UploadDocumentResult>
 {
     public async Task<UploadDocumentResult> Handle(UploadDocumentCommand command, CancellationToken cancellationToken)
@@ -28,6 +29,8 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
         if (existing is null)
         {
             documents.Add(received, command.Xml);
+            // O fuso do documento vai junto, para o resumo usar o dia da emissão no local de origem
+            outbox.Add(new DocumentReceived(received.Id, received.Type, header.IssuedAt, received.IssuerUf, received.TotalAmount));
 
             try
             {

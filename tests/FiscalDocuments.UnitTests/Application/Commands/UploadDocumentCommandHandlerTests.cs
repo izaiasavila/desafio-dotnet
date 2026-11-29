@@ -2,6 +2,7 @@ using System.Text;
 
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.IntegrationEvents;
 using FiscalDocuments.Domain.Documents;
 using FiscalDocuments.Domain.SeedWork;
 using FiscalDocuments.Infrastructure.Xml;
@@ -20,6 +21,7 @@ public class UploadDocumentCommandHandlerTests
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
 
     private IDocumentRepository _documents = null!;
+    private IOutbox _outbox = null!;
     private TimeProvider _clock = null!;
     private UploadDocumentCommandHandler _handler = null!;
 
@@ -28,9 +30,10 @@ public class UploadDocumentCommandHandlerTests
     public void SetUp()
     {
         _documents = Substitute.For<IDocumentRepository>();
+        _outbox = Substitute.For<IOutbox>();
         _clock = Substitute.For<TimeProvider>();
         _clock.GetUtcNow().Returns(Now);
-        _handler = new UploadDocumentCommandHandler(new DocumentReader(), _documents, _clock);
+        _handler = new UploadDocumentCommandHandler(new DocumentReader(), _documents, _outbox, _clock);
     }
 
     [Test]
@@ -41,6 +44,8 @@ public class UploadDocumentCommandHandlerTests
         result.Should().BeEquivalentTo(new { Type = DocumentType.Nfe, AccessKey = NfeKey, Created = true });
         _documents.Received(1).Add(Arg.Is<Document>(d => d.AccessKey == NfeKey && d.TotalAmount == 1500.00m && d.ReceivedAt == Now), Nfe);
         await _documents.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        _outbox.Received(1).Add(Arg.Is<DocumentReceived>(e =>
+            e.DocumentId == result.Id && e.IssuedAt == new DateTimeOffset(2026, 5, 10, 14, 30, 0, TimeSpan.FromHours(-3)) && e.TotalAmount == 1500.00m));
     }
 
     [Test]
@@ -53,6 +58,7 @@ public class UploadDocumentCommandHandlerTests
 
         result.Should().Be(new UploadDocumentResult(saved.Id, DocumentType.Nfe, NfeKey, Created: false));
         _documents.DidNotReceive().Add(Arg.Any<Document>(), Arg.Any<byte[]>());
+        _outbox.DidNotReceive().Add(Arg.Any<DocumentReceived>());
     }
 
     [Test]

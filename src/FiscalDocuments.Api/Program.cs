@@ -4,7 +4,9 @@ using FiscalDocuments.Api.Apis;
 using FiscalDocuments.Application.Behaviors;
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.IntegrationEvents;
 using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
 using FiscalDocuments.Infrastructure.Xml;
@@ -22,6 +24,7 @@ builder.Services.AddSingleton<IDocumentReader, DocumentReader>();
 builder.Services.AddDbContext<FiscalDocumentsContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("FiscalDocuments")));
 builder.Services.AddScoped<IDocumentRepository, DocumentRepository>();
+builder.Services.AddScoped<IOutbox, Outbox>();
 builder.Services.AddOptions<XmlEncryptionOptions>()
     .BindConfiguration(XmlEncryptionOptions.Section)
     .Validate(options => options.HasValidKey(), "Encryption:XmlKey precisa ser uma chave de 32 bytes em base64")

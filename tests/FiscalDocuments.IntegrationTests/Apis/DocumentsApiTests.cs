@@ -29,6 +29,7 @@ public class DocumentsApiTests
     private const string ResentKey = "26260511222333000181550010000001241123456780";
     private const string ConflictKey = "26260511222333000181550010000001251123456781";
     private const string FieldsKey = "26260511222333000181550010000001261123456782";
+    private const string OutboxKey = "26260511222333000181550010000001271123456783";
 
     private PostgreSqlContainer? _postgres;
     private WebApplicationFactory<Program> _factory = null!;
@@ -46,7 +47,9 @@ public class DocumentsApiTests
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.ExecuteDeleteAsync();
+        var context = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>();
+        await context.Documents.ExecuteDeleteAsync();
+        await context.OutboxMessages.ExecuteDeleteAsync();
     }
 
     [OneTimeTearDown]
@@ -98,6 +101,20 @@ public class DocumentsApiTests
             IssuerUf = "PE",
             TotalAmount = 1500.00m,
         });
+    }
+
+    [Test]
+    public async Task Upload_SameXmlTwice_SavesOneEvent()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(OutboxKey)));
+        await _client.PostAsync("/api/documents", Form(Nfe(OutboxKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        using var scope = _factory.Services.CreateScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().OutboxMessages.ToListAsync();
+
+        messages.Where(m => m.Payload.Contains(body!.Id.ToString())).Should().ContainSingle()
+            .Which.Type.Should().Be("DocumentReceived");
     }
 
     [Test]

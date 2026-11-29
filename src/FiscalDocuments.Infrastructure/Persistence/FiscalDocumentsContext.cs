@@ -1,5 +1,6 @@
 using FiscalDocuments.Domain.Documents;
 using FiscalDocuments.Domain.SeedWork;
+using FiscalDocuments.Infrastructure.Messaging;
 
 using Microsoft.EntityFrameworkCore;
 
@@ -11,11 +12,13 @@ public sealed class FiscalDocumentsContext(DbContextOptions<FiscalDocumentsConte
 {
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentContent> DocumentContents => Set<DocumentContent>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new DocumentConfiguration());
         modelBuilder.ApplyConfiguration(new DocumentContentConfiguration());
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
