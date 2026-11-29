@@ -17,6 +17,7 @@ using FiscalDocuments.Infrastructure;
 using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
+using FiscalDocuments.Worker;
 using FiscalDocuments.Worker.Consumers;
 
 using FluentAssertions;
@@ -711,7 +712,7 @@ public class DocumentsApiTests
             .AddSingleton<IConfiguration>(configuration)
             .AddApplication()
             .AddInfrastructure(configuration)
-            .AddHostedService<DocumentReceivedConsumer>()
+            .AddDailySummaryConsumer()
             .BuildServiceProvider();
     }
 

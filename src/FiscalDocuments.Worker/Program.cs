@@ -1,12 +1,12 @@
 using FiscalDocuments.Application;
 using FiscalDocuments.Infrastructure;
-using FiscalDocuments.Worker.Consumers;
+using FiscalDocuments.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddHostedService<DocumentReceivedConsumer>();
+builder.Services.AddDailySummaryConsumer();
 
 var host = builder.Build();
 
