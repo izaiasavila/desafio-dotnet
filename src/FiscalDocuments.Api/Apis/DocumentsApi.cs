@@ -21,7 +21,7 @@ public static class DocumentsApi
         return api;
     }
 
-    public static async Task<Results<Created<UploadDocumentResult>, ProblemHttpResult>> Upload(
+    public static async Task<Results<Created<UploadDocumentResult>, Ok<UploadDocumentResult>, ProblemHttpResult>> Upload(
         IFormFile file,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -42,11 +42,21 @@ public static class DocumentsApi
         try
         {
             var result = await mediator.Send(new UploadDocumentCommand(buffer.ToArray()), cancellationToken);
-            return TypedResults.Created($"/api/documents/{result.Id}", result);
+
+            if (result.Created)
+            {
+                return TypedResults.Created($"/api/documents/{result.Id}", result);
+            }
+
+            return TypedResults.Ok(result);
         }
         catch (InvalidDocumentException ex)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+        catch (DocumentConflictException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
     }
 }

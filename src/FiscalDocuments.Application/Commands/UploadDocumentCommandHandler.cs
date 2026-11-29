@@ -1,5 +1,6 @@
 using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Domain.SeedWork;
 
 using MediatR;
 
@@ -12,10 +13,31 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
     {
         using var stream = new MemoryStream(command.Xml);
         var header = reader.Read(stream);
+        var received = Document.Receive(header.Type, header.AccessKey, command.Xml, clock.GetUtcNow());
 
-        var document = documents.Add(Document.Receive(header.Type, header.AccessKey, command.Xml, clock.GetUtcNow()));
-        await documents.UnitOfWork.SaveChangesAsync(cancellationToken);
+        var existing = await documents.GetByAccessKeyAsync(received.Type, received.AccessKey, cancellationToken);
 
-        return new UploadDocumentResult(document.Id, document.Type, document.AccessKey);
+        if (existing is null)
+        {
+            documents.Add(received);
+
+            try
+            {
+                await documents.UnitOfWork.SaveChangesAsync(cancellationToken);
+                return new UploadDocumentResult(received.Id, received.Type, received.AccessKey, Created: true);
+            }
+            catch (DuplicateKeyException)
+            {
+                // Um envio simultâneo com a mesma chave gravou primeiro
+                existing = await documents.GetByAccessKeyAsync(received.Type, received.AccessKey, cancellationToken);
+            }
+        }
+
+        if (existing!.XmlHash != received.XmlHash)
+        {
+            throw new DocumentConflictException("Essa chave de acesso já foi recebida com outro conteúdo");
+        }
+
+        return new UploadDocumentResult(existing.Id, existing.Type, existing.AccessKey, Created: false);
     }
 }

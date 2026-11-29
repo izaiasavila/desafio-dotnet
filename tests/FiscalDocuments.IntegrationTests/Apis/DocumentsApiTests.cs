@@ -18,7 +18,8 @@ namespace FiscalDocuments.IntegrationTests.Apis;
 public class DocumentsApiTests
 {
     private const string NfeKey = "35260511222333000181550010000001231123456789";
-    private const string Nfe = $"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{NfeKey}"/></NFe></nfeProc>""";
+    private const string ResentKey = "35260511222333000181550010000001241123456780";
+    private const string ConflictKey = "35260511222333000181550010000001251123456781";
 
     private PostgreSqlContainer? _postgres;
     private WebApplicationFactory<Program> _factory = null!;
@@ -61,16 +62,41 @@ public class DocumentsApiTests
     [Test]
     public async Task Upload_Nfe_SavesTheOriginalXml()
     {
-        var response = await _client.PostAsync("/api/documents", Form(Nfe));
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
 
         response.StatusCode.Should().Be(HttpStatusCode.Created);
-        var body = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>();
-        body.Should().Contain("type", "Nfe").And.Contain("accessKey", NfeKey);
-        response.Headers.Location.Should().Be($"/api/documents/{body!["id"]}");
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+        body.Should().BeEquivalentTo(new { Type = "Nfe", AccessKey = NfeKey, Created = true });
+        response.Headers.Location.Should().Be($"/api/documents/{body!.Id}");
 
         using var scope = _factory.Services.CreateScope();
-        var saved = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(Guid.Parse(body["id"]));
-        saved!.Xml.Should().Equal(Encoding.UTF8.GetBytes(Nfe));
+        var saved = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(body.Id);
+        saved!.Xml.Should().Equal(Encoding.UTF8.GetBytes(Nfe(NfeKey)));
+    }
+
+    [Test]
+    public async Task Upload_SameXmlTwice_ReturnsTheSavedDocument()
+    {
+        var first = await _client.PostAsync("/api/documents", Form(Nfe(ResentKey)));
+        var second = await _client.PostAsync("/api/documents", Form(Nfe(ResentKey)));
+
+        first.StatusCode.Should().Be(HttpStatusCode.Created);
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+        var firstBody = await first.Content.ReadFromJsonAsync<DocumentBody>();
+        var secondBody = await second.Content.ReadFromJsonAsync<DocumentBody>();
+        secondBody.Should().Be(firstBody! with { Created = false });
+    }
+
+    [Test]
+    public async Task Upload_OtherXmlWithTheSameKey_ReturnsConflict()
+    {
+        var first = await _client.PostAsync("/api/documents", Form(Nfe(ConflictKey)));
+        first.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        // A quebra de linha no final muda os bytes e, com eles, o hash
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(ConflictKey) + "\n"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Test]
@@ -97,6 +123,9 @@ public class DocumentsApiTests
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
     }
 
+    private static string Nfe(string key) =>
+        $"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{key}"/></NFe></nfeProc>""";
+
     private static MultipartFormDataContent Form(string xml)
     {
         return new MultipartFormDataContent
@@ -104,4 +133,6 @@ public class DocumentsApiTests
             { new ByteArrayContent(Encoding.UTF8.GetBytes(xml)), "file", "documento.xml" },
         };
     }
+
+    private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
 }
