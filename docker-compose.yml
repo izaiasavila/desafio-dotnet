@@ -1,6 +1,5 @@
 # Conveniência para desenvolvimento local. A aplicação também roda com
 # PostgreSQL instalado nativamente (ver README).
-# Credenciais padrão das imagens; para trocar, copie .env.example para .env.
 services:
   postgres:
     image: postgres:17-alpine
