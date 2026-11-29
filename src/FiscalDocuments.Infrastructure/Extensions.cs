@@ -25,6 +25,7 @@ public static class Extensions
             options.UseNpgsql(configuration.GetConnectionString("FiscalDocuments")));
         services.AddScoped<IDocumentRepository, DocumentRepository>();
         services.AddScoped<IDocumentQueries, DocumentQueries>();
+        services.AddScoped<ISummaryQueries, SummaryQueries>();
         services.AddScoped<IDailySummaryRepository, DailySummaryRepository>();
         services.AddScoped<IOutbox, Outbox>();
         services.AddSingleton<IDocumentReader, DocumentReader>();

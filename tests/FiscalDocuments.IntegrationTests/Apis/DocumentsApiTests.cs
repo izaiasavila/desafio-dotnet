@@ -282,6 +282,30 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Summaries_ByDateAndUf_ReturnsTheTotals()
+    {
+        var date = new DateOnly(2026, 1, 6);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var summaries = scope.ServiceProvider.GetRequiredService<IDailySummaryRepository>();
+            await summaries.AddAsync(Guid.CreateVersion7(), date, DocumentType.Nfe, "SE", 100.00m, CancellationToken.None);
+            await summaries.AddAsync(Guid.CreateVersion7(), date, DocumentType.Nfe, "SE", 50.00m, CancellationToken.None);
+        }
+
+        var items = await _client.GetFromJsonAsync<List<SummaryBody>>("/api/summaries?date=2026-01-06&issuerUf=se");
+
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Type = "Nfe", IssuerUf = "SE", Count = 2, TotalAmount = 150.00m });
+    }
+
+    [Test]
+    public async Task Summaries_WithoutDate_ReturnsBadRequest()
+    {
+        var response = await _client.GetAsync("/api/summaries");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Test]
     public void Startup_WithoutEncryptionKey_Fails()
     {
         using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("Encryption:XmlKey", ""));
@@ -742,6 +766,8 @@ public class DocumentsApiTests
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
 
     private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount, string Status);
+
+    private sealed record SummaryBody(string Type, string IssuerUf, int Count, decimal TotalAmount);
 
     private sealed record PageBody(List<DocumentBody> Items, int Page, int PageSize, int TotalCount);
 }

@@ -48,5 +48,6 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.MapDocumentsApi();
+app.MapSummariesApi();
 
 app.Run();
