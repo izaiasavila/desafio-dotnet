@@ -22,6 +22,7 @@ public static class DocumentsApi
         api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write);
         api.MapGet("/", List).RequireAuthorization(Scopes.Read);
         api.MapGet("/{id:guid}", Get).RequireAuthorization(Scopes.Read);
+        api.MapDelete("/{id:guid}", Delete).RequireAuthorization(Scopes.Delete);
 
         return api;
     }
@@ -39,9 +40,24 @@ public static class DocumentsApi
             return TypedResults.Problem("Documento não encontrado", statusCode: StatusCodes.Status404NotFound);
         }
 
+        if (document.DeletedAt is not null)
+        {
+            return TypedResults.Problem("Documento excluído", statusCode: StatusCodes.Status410Gone);
+        }
+
         // A versão que a atualização vai pedir no If-Match (ADR 12)
         response.Headers.ETag = $"\"{document.Version}\"";
         return TypedResults.Ok(document);
+    }
+
+    public static async Task<Results<NoContent, ProblemHttpResult>> Delete(Guid id, IMediator mediator, CancellationToken cancellationToken)
+    {
+        if (!await mediator.Send(new DeleteDocumentCommand(id), cancellationToken))
+        {
+            return TypedResults.Problem("Documento não encontrado", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        return TypedResults.NoContent();
     }
 
     public static async Task<Results<Ok<DocumentPage>, ProblemHttpResult>> List(

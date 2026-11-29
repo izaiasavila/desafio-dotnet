@@ -17,6 +17,7 @@ public sealed class Document
     public string XmlHash { get; private set; } = "";
     public DateTimeOffset ReceivedAt { get; private set; }
     public uint Version { get; private set; }
+    public DateTimeOffset? DeletedAt { get; private set; }
 
     public static Document Receive(
         DocumentType type,
@@ -41,4 +42,7 @@ public sealed class Document
             XmlHash = Convert.ToHexStringLower(SHA256.HashData(xml)),
             ReceivedAt = now,
         };
+
+    // Excluir de novo não muda a data da primeira exclusão (ADR 12)
+    public void Delete(DateTimeOffset now) => DeletedAt ??= now;
 }

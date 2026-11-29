@@ -24,6 +24,9 @@ internal sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
 
         builder.HasIndex(d => new { d.Type, d.AccessKey }).IsUnique();
 
+        // As consultas não enxergam o documento excluído; quem precisa dele usa IgnoreQueryFilters (ADR 12)
+        builder.HasQueryFilter(d => d.DeletedAt == null);
+
         // Na mesma ordem da listagem, para o banco ler só a página pedida. Tipo e UF ficam sem índice:
         // têm poucos valores, e o PostgreSQL não usa o índice quando muitas linhas batem com o filtro
         builder.HasIndex(d => new { d.IssuedAt, d.Id });

@@ -28,7 +28,8 @@ builder.Services.AddHostedService<OutboxPublisher>();
 builder.Services.AddAuthentication().AddJwtBearer(options => options.MapInboundClaims = false);
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Scopes.Read, policy => policy.RequireScope(Scopes.Read))
-    .AddPolicy(Scopes.Write, policy => policy.RequireScope(Scopes.Write));
+    .AddPolicy(Scopes.Write, policy => policy.RequireScope(Scopes.Write))
+    .AddPolicy(Scopes.Delete, policy => policy.RequireScope(Scopes.Delete));
 
 var app = builder.Build();
 

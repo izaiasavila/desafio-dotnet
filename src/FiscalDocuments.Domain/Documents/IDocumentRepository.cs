@@ -9,4 +9,6 @@ public interface IDocumentRepository
     Document Add(Document document, byte[] xml);
 
     Task<Document?> GetByAccessKeyAsync(DocumentType type, string accessKey, CancellationToken cancellationToken);
+
+    Task<Document?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 }

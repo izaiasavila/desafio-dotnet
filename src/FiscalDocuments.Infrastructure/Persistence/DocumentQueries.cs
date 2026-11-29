@@ -57,8 +57,9 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
 
     public Task<DocumentDetails?> GetAsync(Guid id, CancellationToken cancellationToken) =>
         context.Documents
+            .IgnoreQueryFilters()
             .Where(d => d.Id == id)
             .Select(d => new DocumentDetails(
-                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Version))
+                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Version, d.DeletedAt))
             .FirstOrDefaultAsync(cancellationToken);
 }

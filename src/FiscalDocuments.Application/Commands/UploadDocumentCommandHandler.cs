@@ -45,7 +45,12 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
             }
         }
 
-        if (existing!.XmlHash != received.XmlHash)
+        if (existing!.DeletedAt is not null)
+        {
+            throw new DocumentConflictException("Esse documento foi excluído");
+        }
+
+        if (existing.XmlHash != received.XmlHash)
         {
             throw new DocumentConflictException("Essa chave de acesso já foi recebida com outro conteúdo");
         }

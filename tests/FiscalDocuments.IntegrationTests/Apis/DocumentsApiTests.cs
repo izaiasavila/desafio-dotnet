@@ -54,6 +54,7 @@ public class DocumentsApiTests
     private const string RecipientKey = "26260511222333000181550010000001321123456783";
     private const string AlphanumericRecipientKey = "26260511222333000181550010000001331123456784";
     private const string DetailKey = "26260511222333000181550010000001341123456785";
+    private const string DeletedKey = "26260511222333000181550010000001351123456786";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -81,12 +82,13 @@ public class DocumentsApiTests
             .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Issuer", "dotnet-user-jwts")
             .UseSetting("Authentication:Schemes:Bearer:SigningKeys:0:Value", Convert.ToBase64String(SigningKey)));
         _client = _factory.CreateClient();
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write}"));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write} {Scopes.Delete}"));
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>();
-        await context.Documents.ExecuteDeleteAsync();
+        // Inclui os excluídos, que o filtro global esconde
+        await context.Documents.IgnoreQueryFilters().ExecuteDeleteAsync();
         await context.OutboxMessages.ExecuteDeleteAsync();
         await context.DailySummaries.ExecuteDeleteAsync();
         await context.SummarizedDocuments.ExecuteDeleteAsync();
@@ -388,6 +390,44 @@ public class DocumentsApiTests
             RecipientCpfCnpj = "98765432100",
             TotalAmount = 1500.00m,
         });
+    }
+
+    [Test]
+    public async Task Delete_SavedDocument_KeepsItOutOfTheApi()
+    {
+        var xml = Nfe(DeletedKey).Replace("<UF>PE</UF>", "<UF>TO</UF>");
+        var saved = await (await _client.PostAsync("/api/documents", Form(xml))).Content.ReadFromJsonAsync<DocumentBody>();
+
+        var deleted = await _client.DeleteAsync($"/api/documents/{saved!.Id}");
+        var deletedAgain = await _client.DeleteAsync($"/api/documents/{saved.Id}");
+        var detail = await _client.GetAsync($"/api/documents/{saved.Id}");
+        var list = await _client.GetFromJsonAsync<PageBody>("/api/documents?issuerUf=TO");
+        var resent = await _client.PostAsync("/api/documents", Form(xml));
+
+        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deletedAgain.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        detail.StatusCode.Should().Be(HttpStatusCode.Gone);
+        list!.TotalCount.Should().Be(0);
+        resent.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Test]
+    public async Task Delete_UnknownId_ReturnsNotFound()
+    {
+        var response = await _client.DeleteAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Test]
+    public async Task Delete_WithoutDeleteScope_ReturnsForbidden()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token($"{Scopes.Read} {Scopes.Write}"));
+
+        var response = await client.DeleteAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Test]

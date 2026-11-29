@@ -20,4 +20,6 @@ public sealed record DocumentDetails(
     decimal TotalAmount,
     DateTimeOffset ReceivedAt,
     // A API manda a versão no cabeçalho ETag
-    [property: JsonIgnore] uint Version);
+    [property: JsonIgnore] uint Version,
+    // O documento excluído responde 410 (ADR 12)
+    [property: JsonIgnore] DateTimeOffset? DeletedAt);
