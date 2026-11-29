@@ -5,8 +5,14 @@ using System.Text;
 
 using DotNet.Testcontainers.Builders;
 
+using FiscalDocuments.Application;
+using FiscalDocuments.Application.Summaries;
+using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Infrastructure;
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
+using FiscalDocuments.Worker.Consumers;
 
 using FluentAssertions;
 
@@ -15,37 +21,54 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
 
+using RabbitMQ.Client;
+
 using Testcontainers.PostgreSql;
+using Testcontainers.RabbitMq;
 
 namespace FiscalDocuments.IntegrationTests.Apis;
 
 public class DocumentsApiTests
 {
-    private const string NfeKey = "35260511222333000181550010000001231123456789";
-    private const string ResentKey = "35260511222333000181550010000001241123456780";
-    private const string ConflictKey = "35260511222333000181550010000001251123456781";
+    private const string NfeKey = "26260511222333000181550010000001231123456789";
+    private const string ResentKey = "26260511222333000181550010000001241123456780";
+    private const string ConflictKey = "26260511222333000181550010000001251123456781";
+    private const string FieldsKey = "26260511222333000181550010000001261123456782";
+    private const string OutboxKey = "26260511222333000181550010000001271123456783";
+    private const string PublishedKey = "26260511222333000181550010000001281123456784";
+    private const string UnroutedKey = "26260511222333000181550010000001291123456785";
 
     private PostgreSqlContainer? _postgres;
+    private RabbitMqContainer? _rabbitMq;
+    private string _postgresConnection = "";
+    private string _rabbitMqConnection = "";
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
+        _postgresConnection = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
+        _rabbitMqConnection = Environment.GetEnvironmentVariable("FISCAL_TESTS_RABBITMQ") ?? await StartRabbitMqAsync();
 
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
-            .UseSetting("ConnectionStrings:FiscalDocuments", connectionString)
+            .UseSetting("ConnectionStrings:FiscalDocuments", _postgresConnection)
+            .UseSetting("ConnectionStrings:RabbitMq", _rabbitMqConnection)
             .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
         _client = _factory.CreateClient();
 
         // O banco local guarda os documentos da execução anterior
         using var scope = _factory.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.ExecuteDeleteAsync();
+        var context = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>();
+        await context.Documents.ExecuteDeleteAsync();
+        await context.OutboxMessages.ExecuteDeleteAsync();
+        await context.DailySummaries.ExecuteDeleteAsync();
+        await context.SummarizedDocuments.ExecuteDeleteAsync();
     }
 
     [OneTimeTearDown]
@@ -57,6 +80,11 @@ public class DocumentsApiTests
         if (_postgres is not null)
         {
             await _postgres.DisposeAsync();
+        }
+
+        if (_rabbitMq is not null)
+        {
+            await _rabbitMq.DisposeAsync();
         }
     }
 
@@ -77,6 +105,130 @@ public class DocumentsApiTests
 
         content!.Ciphertext.Should().NotEqual(xml);
         protector.Unprotect(new EncryptedXml(content.Ciphertext, content.Nonce, content.Tag), $"Nfe:{NfeKey}").Should().Equal(xml);
+    }
+
+    [Test]
+    public async Task Upload_Nfe_SavesTheDocumentFields()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(FieldsKey)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        using var scope = _factory.Services.CreateScope();
+        var document = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(body!.Id);
+
+        document.Should().BeEquivalentTo(new
+        {
+            IssuedAt = new DateTimeOffset(2026, 5, 10, 17, 30, 0, TimeSpan.Zero),
+            IssuerCpfCnpj = "11222333000181",
+            IssuerUf = "PE",
+            TotalAmount = 1500.00m,
+        });
+    }
+
+    [Test]
+    public async Task Upload_SameXmlTwice_SavesOneEvent()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(OutboxKey)));
+        await _client.PostAsync("/api/documents", Form(Nfe(OutboxKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        using var scope = _factory.Services.CreateScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().OutboxMessages.ToListAsync();
+
+        messages.Where(m => m.Payload.Contains(body!.Id.ToString())).Should().ContainSingle()
+            .Which.Type.Should().Be("DocumentReceived");
+    }
+
+    [Test]
+    public async Task Upload_Nfe_PublishesTheEvent()
+    {
+        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        await channel.ExchangeDeclareAsync(OutboxPublisher.Exchange, ExchangeType.Direct, durable: true);
+        var queue = (await channel.QueueDeclareAsync()).QueueName;
+        await channel.QueueBindAsync(queue, OutboxPublisher.Exchange, "DocumentReceived");
+
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(PublishedKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        var message = await WaitForEventAsync(channel, queue, body!.Id);
+        message.BasicProperties.Type.Should().Be("DocumentReceived");
+        message.BasicProperties.ContentType.Should().Be("application/json");
+    }
+
+    [Test]
+    public async Task Upload_WithoutQueue_KeepsTheEventPending()
+    {
+        var response = await _client.PostAsync("/api/documents", Form(Nfe(UnroutedKey)));
+        var body = await response.Content.ReadFromJsonAsync<DocumentBody>();
+
+        // Dois ciclos do publicador sem nenhuma fila ligada à exchange
+        await Task.Delay(TimeSpan.FromSeconds(5));
+
+        using var scope = _factory.Services.CreateScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().OutboxMessages.ToListAsync();
+        messages.Single(m => m.Payload.Contains(body!.Id.ToString())).SentAt.Should().BeNull();
+    }
+
+    [Test]
+    public async Task Upload_WithWorkerRunning_AddsToTheDailySummary()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
+            ["ConnectionStrings:RabbitMq"] = _rabbitMqConnection,
+        }).Build();
+        // Monta o Worker do mesmo jeito que o Program dele
+        await using var worker = new ServiceCollection()
+            .AddLogging()
+            .AddApplication()
+            .AddInfrastructure(configuration)
+            .AddHostedService<DocumentReceivedConsumer>()
+            .BuildServiceProvider();
+        var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
+        await consumer.StartAsync(CancellationToken.None);
+
+        try
+        {
+            // 22h30 em -03:00 já é o dia seguinte em UTC; o resumo tem que contar no dia 2
+            var xml = Samples.Read("nfse.xml")
+                .Replace("2026-05-10T14:30:00-03:00", "2026-01-02T22:30:00-03:00")
+                .Replace("<UF>PE</UF>", "<UF>AC</UF>");
+            await _client.PostAsync("/api/documents", Form(xml));
+
+            var summary = await WaitForSummaryAsync(new DateOnly(2026, 1, 2), "AC");
+            summary.Should().BeEquivalentTo(new { Type = DocumentType.Nfse, Count = 1, TotalAmount = 800.00m });
+        }
+        finally
+        {
+            await consumer.StopAsync(CancellationToken.None);
+            await DeleteWorkerQueueAsync();
+        }
+    }
+
+    [Test]
+    public async Task DailySummary_SameDocumentTwice_CountsOnce()
+    {
+        var documentId = Guid.CreateVersion7();
+        var date = new DateOnly(2026, 1, 3);
+
+        // A segunda chamada é o mesmo evento entregue de novo
+        var added = new List<bool>();
+        for (var i = 0; i < 2; i++)
+        {
+            using var scope = _factory.Services.CreateScope();
+            added.Add(await scope.ServiceProvider.GetRequiredService<IDailySummaryRepository>()
+                .AddAsync(documentId, date, DocumentType.Cte, "RR", 100.00m, CancellationToken.None));
+        }
+
+        added.Should().Equal(true, false);
+
+        using var check = _factory.Services.CreateScope();
+        var summary = await check.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DailySummaries
+            .SingleAsync(s => s.Date == date && s.IssuerUf == "RR");
+        summary.Should().BeEquivalentTo(new { Count = 1, TotalAmount = 100.00m });
     }
 
     [Test]
@@ -157,8 +309,75 @@ public class DocumentsApiTests
         }
     }
 
-    private static string Nfe(string key) =>
-        $"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe{key}"/></NFe></nfeProc>""";
+    private async Task<string> StartRabbitMqAsync()
+    {
+        try
+        {
+            _rabbitMq = new RabbitMqBuilder("rabbitmq:4-management-alpine").Build();
+            await _rabbitMq.StartAsync();
+            return _rabbitMq.GetConnectionString();
+        }
+        catch (DockerUnavailableException)
+        {
+            // Sem Docker, usa o RabbitMQ local da configuração de desenvolvimento
+            var development = new ConfigurationBuilder().AddJsonFile("appsettings.Development.json").Build();
+            return development.GetConnectionString("RabbitMq")!;
+        }
+    }
+
+    // O publicador roda a cada 2 segundos; eventos de outros testes podem chegar antes
+    private static async Task<BasicGetResult> WaitForEventAsync(IChannel channel, string queue, Guid documentId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var message = await channel.BasicGetAsync(queue, autoAck: true);
+
+            if (message is null)
+            {
+                await Task.Delay(200);
+            }
+            else if (Encoding.UTF8.GetString(message.Body.Span).Contains(documentId.ToString()))
+            {
+                return message;
+            }
+        }
+
+        throw new TimeoutException($"O evento do documento {documentId} não chegou");
+    }
+
+    private async Task<DailySummary> WaitForSummaryAsync(DateOnly date, string uf)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            using var scope = _factory.Services.CreateScope();
+            var summary = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DailySummaries
+                .SingleOrDefaultAsync(s => s.Date == date && s.IssuerUf == uf);
+
+            if (summary is not null)
+            {
+                return summary;
+            }
+
+            await Task.Delay(200);
+        }
+
+        throw new TimeoutException($"O resumo de {date} em {uf} não apareceu");
+    }
+
+    // A fila do Worker é durável; se ficar, o teste da fila ausente deixa de valer
+    private async Task DeleteWorkerQueueAsync()
+    {
+        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbitMqConnection) }.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        await channel.QueueDeleteAsync(DocumentReceivedConsumer.Queue);
+    }
+
+    // Cada teste usa a própria chave, porque todos gravam no mesmo banco
+    private static string Nfe(string key) => Samples.Read("nfe.xml").Replace(NfeKey, key);
 
     private static MultipartFormDataContent Form(string xml)
     {

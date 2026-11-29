@@ -36,22 +36,43 @@ public sealed class DocumentReader : IDocumentReader
         // NF-e:  <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe + chave de 44">
         // CT-e:  <cteProc xmlns="http://www.portalfiscal.inf.br/cte"><CTe><infCte Id="CTe + chave de 44">
         // NFS-e: <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS + chave de 50">
-        var (type, infoTag, idPattern) = (root.Name.NamespaceName, root.Name.LocalName) switch
+        var (type, infoTag, idPattern, totalTag) = (root.Name.NamespaceName, root.Name.LocalName) switch
         {
-            (NfeNamespace, "nfeProc") => (DocumentType.Nfe, "infNFe", $"^NFe({NfeCteKey})$"),
-            (CteNamespace, "cteProc") => (DocumentType.Cte, "infCte", $"^CTe({NfeCteKey})$"),
-            (NfseNamespace, "NFSe") => (DocumentType.Nfse, "infNFSe", $"^NFS({NfseKey})$"),
+            (NfeNamespace, "nfeProc") => (DocumentType.Nfe, "infNFe", $"^NFe({NfeCteKey})$", "vNF"),
+            (CteNamespace, "cteProc") => (DocumentType.Cte, "infCte", $"^CTe({NfeCteKey})$", "vTPrest"),
+            (NfseNamespace, "NFSe") => (DocumentType.Nfse, "infNFSe", $"^NFS({NfseKey})$", "vServ"),
             _ => throw new InvalidDocumentException($"Documento não suportado: {root.Name.LocalName}"),
         };
 
-        var id = root.Descendants(root.Name.Namespace + infoTag).FirstOrDefault()?.Attribute("Id")?.Value ?? "";
-        var match = Regex.Match(id, idPattern);
+        XNamespace ns = root.Name.Namespace;
+        var info = root.Descendants(ns + infoTag).FirstOrDefault();
+        var match = Regex.Match(info?.Attribute("Id")?.Value ?? "", idPattern);
 
-        if (!match.Success)
+        if (info is null || !match.Success)
         {
             throw new InvalidDocumentException("Chave de acesso ausente ou fora do formato");
         }
 
-        return new DocumentHeader(type, match.Groups[1].Value);
+        var emit = info.Element(ns + "emit");
+        // O emitente pode ser pessoa física, como o prestador autônomo da NFS-e
+        var issuer = emit?.Element(ns + "CNPJ") ?? emit?.Element(ns + "CPF");
+        var uf = emit?.Descendants(ns + "UF").FirstOrDefault();
+        var issuedAt = info.Descendants(ns + "dhEmi").FirstOrDefault();
+        var total = info.Descendants(ns + totalTag).FirstOrDefault();
+
+        if (issuer is null || uf is null || issuedAt is null || total is null)
+        {
+            throw new InvalidDocumentException("Documento sem emitente, UF, data de emissão ou valor total");
+        }
+
+        try
+        {
+            // Os casts do XElement usam os formatos do XSD: data com fuso e decimal com ponto
+            return new DocumentHeader(type, match.Groups[1].Value, (DateTimeOffset)issuedAt, issuer.Value, uf.Value, (decimal)total);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidDocumentException("Data de emissão ou valor total fora do formato");
+        }
     }
 }

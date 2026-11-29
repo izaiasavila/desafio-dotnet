@@ -31,4 +31,9 @@
     <Using Include="NUnit.Framework" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Os testes usam os mesmos exemplos do README -->
+    <None Include="../../docs/exemplos/*.xml" LinkBase="Exemplos" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

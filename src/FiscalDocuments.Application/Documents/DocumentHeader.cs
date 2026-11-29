@@ -2,4 +2,10 @@ using FiscalDocuments.Domain.Documents;
 
 namespace FiscalDocuments.Application.Documents;
 
-public sealed record DocumentHeader(DocumentType Type, string AccessKey);
+public sealed record DocumentHeader(
+    DocumentType Type,
+    string AccessKey,
+    DateTimeOffset IssuedAt,
+    string IssuerCpfCnpj,
+    string IssuerUf,
+    decimal TotalAmount);

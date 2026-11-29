@@ -9,15 +9,32 @@ public sealed class Document
     public Guid Id { get; private set; }
     public DocumentType Type { get; private set; }
     public string AccessKey { get; private set; } = "";
+    public DateTimeOffset IssuedAt { get; private set; }
+    public string IssuerCpfCnpj { get; private set; } = "";
+    public string IssuerUf { get; private set; } = "";
+    public decimal TotalAmount { get; private set; }
     public string XmlHash { get; private set; } = "";
     public DateTimeOffset ReceivedAt { get; private set; }
 
-    public static Document Receive(DocumentType type, string accessKey, byte[] xml, DateTimeOffset now) => new()
-    {
-        Id = Guid.CreateVersion7(),
-        Type = type,
-        AccessKey = accessKey,
-        XmlHash = Convert.ToHexStringLower(SHA256.HashData(xml)),
-        ReceivedAt = now,
-    };
+    public static Document Receive(
+        DocumentType type,
+        string accessKey,
+        DateTimeOffset issuedAt,
+        string issuerCpfCnpj,
+        string issuerUf,
+        decimal totalAmount,
+        byte[] xml,
+        DateTimeOffset now) => new()
+        {
+            Id = Guid.CreateVersion7(),
+            Type = type,
+            AccessKey = accessKey,
+            // Em UTC, como o ReceivedAt; o Npgsql recusa outro fuso numa coluna timestamptz
+            IssuedAt = issuedAt.ToUniversalTime(),
+            IssuerCpfCnpj = issuerCpfCnpj,
+            IssuerUf = issuerUf,
+            TotalAmount = totalAmount,
+            XmlHash = Convert.ToHexStringLower(SHA256.HashData(xml)),
+            ReceivedAt = now,
+        };
 }

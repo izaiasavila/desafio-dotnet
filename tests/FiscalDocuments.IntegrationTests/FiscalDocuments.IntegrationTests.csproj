@@ -18,14 +18,21 @@
     <PackageReference Include="NUnit.Analyzers" Version="4.7.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="5.0.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageReference Include="Testcontainers.RabbitMq" Version="4.17.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/FiscalDocuments.Api/FiscalDocuments.Api.csproj" />
+    <ProjectReference Include="../../src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="NUnit.Framework" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Os testes usam os mesmos exemplos do README -->
+    <None Include="../../docs/exemplos/*.xml" LinkBase="Exemplos" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
