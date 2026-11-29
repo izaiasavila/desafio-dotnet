@@ -271,6 +271,20 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task Startup_WithoutRabbitMq_WorkerKeepsTryingToConnect()
+    {
+        // Ninguém escuta na porta 1
+        await using var worker = BuildWorker("amqp://guest:guest@localhost:1");
+        var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
+
+        await consumer.StartAsync(CancellationToken.None);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        consumer.ExecuteTask!.IsCompleted.Should().BeFalse();
+        await consumer.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task Upload_SameXmlTwice_ReturnsTheSavedDocument()
     {
         var first = await _client.PostAsync("/api/documents", Form(Nfe(ResentKey)));
@@ -397,27 +411,9 @@ public class DocumentsApiTests
         throw new TimeoutException($"O resumo de {date} em {uf} não apareceu");
     }
 
-    // Monta o Worker do mesmo jeito que o Program dele, com as esperas curtas
     private async Task WithWorkerAsync(Func<Task> test)
     {
-        var settings = new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
-            ["ConnectionStrings:RabbitMq"] = _rabbitMqConnection,
-        };
-        for (var i = 0; i < RetryDelays.Length; i++)
-        {
-            settings[$"DailySummary:RetryDelays:{i}"] = RetryDelays[i].ToString();
-        }
-
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        await using var worker = new ServiceCollection()
-            .AddLogging()
-            .AddSingleton<IConfiguration>(configuration)
-            .AddApplication()
-            .AddInfrastructure(configuration)
-            .AddHostedService<DocumentReceivedConsumer>()
-            .BuildServiceProvider();
+        await using var worker = BuildWorker(_rabbitMqConnection);
         var consumer = worker.GetServices<IHostedService>().OfType<DocumentReceivedConsumer>().Single();
         await consumer.StartAsync(CancellationToken.None);
         // O ExecuteAsync termina depois de declarar as filas e começar a consumir
@@ -432,6 +428,29 @@ public class DocumentsApiTests
             await consumer.StopAsync(CancellationToken.None);
             await DeleteWorkerQueueAsync();
         }
+    }
+
+    // Monta o Worker do mesmo jeito que o Program dele, com as esperas curtas
+    private ServiceProvider BuildWorker(string rabbitMqConnection)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:FiscalDocuments"] = _postgresConnection,
+            ["ConnectionStrings:RabbitMq"] = rabbitMqConnection,
+        };
+        for (var i = 0; i < RetryDelays.Length; i++)
+        {
+            settings[$"DailySummary:RetryDelays:{i}"] = RetryDelays[i].ToString();
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(configuration)
+            .AddApplication()
+            .AddInfrastructure(configuration)
+            .AddHostedService<DocumentReceivedConsumer>()
+            .BuildServiceProvider();
     }
 
     private async Task PublishAsync(string queue, string messageId, byte[] body)

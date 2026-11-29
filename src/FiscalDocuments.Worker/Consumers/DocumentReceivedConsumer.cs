@@ -8,6 +8,7 @@ using MediatR;
 
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace FiscalDocuments.Worker.Consumers;
 
@@ -21,6 +22,8 @@ public sealed class DocumentReceivedConsumer(
     public const string DeadLetterQueue = "daily-summary.dlq";
     public const string RetryCountHeader = "x-retry-count";
 
+    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
+
     // Os testes usam esperas curtas
     private readonly TimeSpan[] _retryDelays = configuration.GetSection("DailySummary:RetryDelays").Get<TimeSpan[]>()
         ?? [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5)];
@@ -32,7 +35,21 @@ public sealed class DocumentReceivedConsumer(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _connection = await connectionFactory.CreateConnectionAsync(stoppingToken);
+        // Só a primeira conexão precisa deste laço: depois dela, a reconexão automática do RabbitMQ.Client
+        // refaz a conexão, as filas e o consumidor
+        while (_connection is null)
+        {
+            try
+            {
+                _connection = await connectionFactory.CreateConnectionAsync(stoppingToken);
+            }
+            catch (BrokerUnreachableException ex)
+            {
+                logger.LogWarning(ex, "RabbitMQ fora do ar, nova tentativa em {Delay}", ReconnectDelay);
+                await Task.Delay(ReconnectDelay, stoppingToken);
+            }
+        }
+
         _channel = await _connection.CreateChannelAsync(
             new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true),
             stoppingToken);
