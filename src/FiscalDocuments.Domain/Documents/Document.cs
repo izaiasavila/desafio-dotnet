@@ -16,6 +16,7 @@ public sealed class Document
     public decimal TotalAmount { get; private set; }
     public string XmlHash { get; private set; } = "";
     public DateTimeOffset ReceivedAt { get; private set; }
+    public uint Version { get; private set; }
 
     public static Document Receive(
         DocumentType type,

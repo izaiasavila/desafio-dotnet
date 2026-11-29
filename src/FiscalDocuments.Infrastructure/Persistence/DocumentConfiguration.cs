@@ -19,6 +19,8 @@ internal sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(d => d.RecipientCpfCnpj).HasMaxLength(14);
         builder.Property(d => d.TotalAmount).HasPrecision(15, 2);
         builder.Property(d => d.XmlHash).HasMaxLength(64);
+        // Vira a coluna de sistema xmin, que o PostgreSQL muda a cada alteração da linha (ADR 12)
+        builder.Property(d => d.Version).IsRowVersion();
 
         builder.HasIndex(d => new { d.Type, d.AccessKey }).IsUnique();
 

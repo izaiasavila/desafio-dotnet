@@ -53,6 +53,7 @@ public class DocumentsApiTests
     private const string OtherListedKey = "26260511222333000181550010000001311123456782";
     private const string RecipientKey = "26260511222333000181550010000001321123456783";
     private const string AlphanumericRecipientKey = "26260511222333000181550010000001331123456784";
+    private const string DetailKey = "26260511222333000181550010000001341123456785";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -368,6 +369,35 @@ public class DocumentsApiTests
         page!.Items.Should().ContainSingle().Which.AccessKey.Should().Be(AlphanumericRecipientKey);
     }
 
+    [Test]
+    public async Task Get_SavedDocument_ReturnsTheFieldsAndTheVersion()
+    {
+        // Destinatário pessoa física: o detalhe mostra o CPF inteiro, a listagem não
+        var upload = await _client.PostAsync("/api/documents", Form(Nfe(DetailKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CPF>98765432100</CPF>")));
+        var saved = await upload.Content.ReadFromJsonAsync<DocumentBody>();
+
+        var response = await _client.GetAsync($"/api/documents/{saved!.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.ETag.Should().NotBeNull();
+        (await response.Content.ReadFromJsonAsync<DetailBody>()).Should().BeEquivalentTo(new
+        {
+            saved.Id,
+            AccessKey = DetailKey,
+            IssuerCpfCnpj = "11222333000181",
+            RecipientCpfCnpj = "98765432100",
+            TotalAmount = 1500.00m,
+        });
+    }
+
+    [Test]
+    public async Task Get_UnknownId_ReturnsNotFound()
+    {
+        var response = await _client.GetAsync($"/api/documents/{Guid.CreateVersion7()}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [TestCase("pageSize=101")]
     [TestCase("page=0")]
     [TestCase("issuedFrom=2026-05-11&issuedTo=2026-05-10")]
@@ -620,6 +650,8 @@ public class DocumentsApiTests
     }
 
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
+
+    private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount);
 
     private sealed record PageBody(List<DocumentBody> Items, int Page, int PageSize, int TotalCount);
 }

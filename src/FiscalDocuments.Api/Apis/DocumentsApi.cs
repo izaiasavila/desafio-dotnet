@@ -21,8 +21,27 @@ public static class DocumentsApi
         // Chamado por sistemas, não por formulário de navegador
         api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write);
         api.MapGet("/", List).RequireAuthorization(Scopes.Read);
+        api.MapGet("/{id:guid}", Get).RequireAuthorization(Scopes.Read);
 
         return api;
+    }
+
+    public static async Task<Results<Ok<DocumentDetails>, ProblemHttpResult>> Get(
+        Guid id,
+        IMediator mediator,
+        HttpResponse response,
+        CancellationToken cancellationToken)
+    {
+        var document = await mediator.Send(new GetDocumentQuery(id), cancellationToken);
+
+        if (document is null)
+        {
+            return TypedResults.Problem("Documento não encontrado", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        // A versão que a atualização vai pedir no If-Match (ADR 12)
+        response.Headers.ETag = $"\"{document.Version}\"";
+        return TypedResults.Ok(document);
     }
 
     public static async Task<Results<Ok<DocumentPage>, ProblemHttpResult>> List(

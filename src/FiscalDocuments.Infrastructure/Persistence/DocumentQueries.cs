@@ -54,4 +54,11 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
 
         return new DocumentPage(items, page, pageSize, totalCount);
     }
+
+    public Task<DocumentDetails?> GetAsync(Guid id, CancellationToken cancellationToken) =>
+        context.Documents
+            .Where(d => d.Id == id)
+            .Select(d => new DocumentDetails(
+                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Version))
+            .FirstOrDefaultAsync(cancellationToken);
 }
