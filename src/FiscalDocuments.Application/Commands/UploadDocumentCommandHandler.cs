@@ -19,7 +19,7 @@ public sealed class UploadDocumentCommandHandler(IDocumentReader reader, IDocume
 
         if (existing is null)
         {
-            documents.Add(received);
+            documents.Add(received, command.Xml);
 
             try
             {

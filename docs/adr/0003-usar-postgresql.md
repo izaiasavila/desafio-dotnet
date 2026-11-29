@@ -6,6 +6,8 @@ Data: 2026-11-29
 
 Aceito
 
+Alterado em parte pelo [ADR 6](0006-cifrar-o-xml-guardado.md): o XML passou a ser gravado cifrado, numa tabela própria
+
 ## Contexto
 
 Cada documento recebido precisa ser gravado uma vez só, mesmo que o mesmo XML chegue de novo. A listagem filtra por data de emissão, CNPJ e UF, com paginação. Mais adiante, cada documento gravado vai gerar um evento para o RabbitMQ, e os dois precisam ser salvos juntos

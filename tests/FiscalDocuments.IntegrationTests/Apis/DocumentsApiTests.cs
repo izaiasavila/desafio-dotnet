@@ -1,15 +1,23 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 
+using DotNet.Testcontainers.Builders;
+
 using FiscalDocuments.Infrastructure.Persistence;
+using FiscalDocuments.Infrastructure.Security;
 
 using FluentAssertions;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+using Npgsql;
 
 using Testcontainers.PostgreSql;
 
@@ -28,18 +36,11 @@ public class DocumentsApiTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        // Sem Docker, os testes usam o PostgreSQL apontado por essa variável
-        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES");
+        var connectionString = Environment.GetEnvironmentVariable("FISCAL_TESTS_POSTGRES") ?? await StartPostgresAsync();
 
-        if (connectionString is null)
-        {
-            _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
-            await _postgres.StartAsync();
-            connectionString = _postgres.GetConnectionString();
-        }
-
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            builder.UseSetting("ConnectionStrings:FiscalDocuments", connectionString));
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+            .UseSetting("ConnectionStrings:FiscalDocuments", connectionString)
+            .UseSetting("Encryption:XmlKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
         _client = _factory.CreateClient();
 
         // O banco local guarda os documentos da execução anterior
@@ -60,7 +61,7 @@ public class DocumentsApiTests
     }
 
     [Test]
-    public async Task Upload_Nfe_SavesTheOriginalXml()
+    public async Task Upload_Nfe_SavesTheXmlEncrypted()
     {
         var response = await _client.PostAsync("/api/documents", Form(Nfe(NfeKey)));
 
@@ -70,8 +71,22 @@ public class DocumentsApiTests
         response.Headers.Location.Should().Be($"/api/documents/{body!.Id}");
 
         using var scope = _factory.Services.CreateScope();
-        var saved = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Documents.FindAsync(body.Id);
-        saved!.Xml.Should().Equal(Encoding.UTF8.GetBytes(Nfe(NfeKey)));
+        var content = await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().DocumentContents.FindAsync(body.Id);
+        var protector = scope.ServiceProvider.GetRequiredService<IXmlProtector>();
+        var xml = Encoding.UTF8.GetBytes(Nfe(NfeKey));
+
+        content!.Ciphertext.Should().NotEqual(xml);
+        protector.Unprotect(new EncryptedXml(content.Ciphertext, content.Nonce, content.Tag), $"Nfe:{NfeKey}").Should().Equal(xml);
+    }
+
+    [Test]
+    public void Startup_WithoutEncryptionKey_Fails()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("Encryption:XmlKey", ""));
+
+        var act = () => factory.CreateClient();
+
+        act.Should().Throw<OptionsValidationException>();
     }
 
     [Test]
@@ -121,6 +136,25 @@ public class DocumentsApiTests
         var response = await _client.PostAsync("/api/documents", Form(new string('a', 1024 * 1024 + 1)));
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+    }
+
+    private async Task<string> StartPostgresAsync()
+    {
+        try
+        {
+            _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
+            await _postgres.StartAsync();
+            return _postgres.GetConnectionString();
+        }
+        catch (DockerUnavailableException)
+        {
+            // Sem Docker, usa o PostgreSQL local da conexão de desenvolvimento, num banco só para os testes
+            var development = new ConfigurationBuilder().AddJsonFile("appsettings.Development.json").Build();
+            return new NpgsqlConnectionStringBuilder(development.GetConnectionString("FiscalDocuments"))
+            {
+                Database = "fiscal_documents_tests",
+            }.ConnectionString;
+        }
     }
 
     private static string Nfe(string key) =>

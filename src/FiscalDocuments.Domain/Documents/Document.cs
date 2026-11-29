@@ -9,7 +9,6 @@ public sealed class Document
     public Guid Id { get; private set; }
     public DocumentType Type { get; private set; }
     public string AccessKey { get; private set; } = "";
-    public byte[] Xml { get; private set; } = [];
     public string XmlHash { get; private set; } = "";
     public DateTimeOffset ReceivedAt { get; private set; }
 
@@ -18,7 +17,6 @@ public sealed class Document
         Id = Guid.CreateVersion7(),
         Type = type,
         AccessKey = accessKey,
-        Xml = xml,
         XmlHash = Convert.ToHexStringLower(SHA256.HashData(xml)),
         ReceivedAt = now,
     };
