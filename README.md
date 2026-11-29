@@ -99,6 +99,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [4](docs/adr/0004-usar-mediador-nos-casos-de-uso.md) | Usar mediador nos casos de uso | Cada caso de uso é um comando com o seu handler, pelo MediatR |
 | [5](docs/adr/0005-tratar-reenvio-de-documentos.md) | Tratar o reenvio de documentos | O mesmo XML responde 200 sem gravar de novo, e outro conteúdo com a mesma chave responde 409 |
 | [6](docs/adr/0006-cifrar-o-xml-guardado.md) | Cifrar o XML guardado | AES-256-GCM, numa tabela separada dos dados do documento |
+| [7](docs/adr/0007-publicar-eventos-com-outbox.md) | Publicar eventos com outbox | O evento é gravado na mesma transação do documento e publicado no RabbitMQ depois |
 
 ## Dados sensíveis
 
