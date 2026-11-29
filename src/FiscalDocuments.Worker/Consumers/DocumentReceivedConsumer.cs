@@ -97,6 +97,8 @@ public sealed class DocumentReceivedConsumer(
             var received = JsonSerializer.Deserialize<DocumentReceived>(delivery.Body.Span, OutboxMessage.JsonOptions)
                 ?? throw new JsonException("A mensagem não tem evento");
 
+            // Liga os logs do mediador e do handler a esta mensagem
+            using var logScope = logger.BeginScope("Mensagem {MessageId}", messageId);
             using var scope = scopes.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new AddToDailySummaryCommand(received), delivery.CancellationToken);
         }
