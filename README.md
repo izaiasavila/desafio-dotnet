@@ -200,6 +200,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [12](docs/adr/0012-manter-o-documento-imutavel-e-excluir-sem-apagar.md) | Manter o documento imutável e excluir sem apagar | Só o status interno muda, com ETag e If-Match. A exclusão guarda a linha, e o detalhe de um excluído responde 410 |
 | [13](docs/adr/0013-guardar-o-destinatario-do-documento.md) | Guardar o destinatário do documento | O CPF/CNPJ de quem recebe a nota (`dest` ou `toma`) é gravado e filtrável, para achar as notas que emitiram para um cliente |
 | [14](docs/adr/0014-guardar-os-ajustes-de-operacao-na-configuracao.md) | Guardar os ajustes de operação na configuração | O limite de envios e as esperas do retry ficam no `appsettings.json`, conferidos na subida. O contrato da API e das filas fica no código |
+| [15](docs/adr/0015-limitar-os-envios-por-cliente.md) | Limitar os envios por cliente | Limite de envios por minuto para cada cliente do token, em janela fixa. Acima dele, 429 com `Retry-After` |
 
 ## Dados sensíveis
 
