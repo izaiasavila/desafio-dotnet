@@ -6,3 +6,39 @@ API em ASP.NET Core para receber XMLs de NF-e, CT-e e NFS-e (Padrão Nacional), 
 
 - .NET SDK 10 (a versão mínima está no `global.json`)
 - PostgreSQL 15 ou superior
+- Docker, opcional: sobe o PostgreSQL pelo compose e nos testes de integração
+
+## Como rodar
+
+Use um PostgreSQL 15+ instalado na máquina ou suba um com `docker compose up -d`. A conexão de desenvolvimento fica em `src/FiscalDocuments.Api/appsettings.Development.json` e já funciona com o compose. Para usar outro servidor ou outro usuário, passe a conexão por variável de ambiente:
+
+```bash
+export ConnectionStrings__FiscalDocuments="Host=localhost;Database=fiscal_documents;Username=<usuario>;Password=<senha>"
+```
+
+O usuário precisa poder criar bancos (`CREATEDB`). Depois rode a API, que cria o banco e as tabelas na primeira vez:
+
+```bash
+dotnet run --project src/FiscalDocuments.Api --launch-profile http
+```
+
+A API sobe em `http://localhost:5251`. Para enviar um XML:
+
+```bash
+curl -F "file=@nota.xml" http://localhost:5251/api/documents
+```
+
+## Testes
+
+Com o Docker rodando, os testes de integração sobem um PostgreSQL num container:
+
+```bash
+dotnet test
+```
+
+Sem Docker, aponte a variável `FISCAL_TESTS_POSTGRES` para um banco só de testes. Os testes apagam os documentos dele a cada execução, e o banco é criado se não existir:
+
+```bash
+export FISCAL_TESTS_POSTGRES="Host=localhost;Database=fiscal_documents_tests;Username=<usuario>;Password=<senha>"
+dotnet test
+```
