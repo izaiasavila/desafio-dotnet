@@ -10,7 +10,7 @@ Aceito
 
 A API recebe documentos fiscais e vai listar, alterar e excluir. Sem autenticação, qualquer um que alcance a API pode ler ou excluir documentos
 
-Cada instalação atende um escritório de contabilidade, com os documentos de todos os clientes dele
+Cada instalação atende um tenant só: um escritório de contabilidade, com os documentos de todos os clientes dele
 
 ## Decisão
 
@@ -24,4 +24,4 @@ Em desenvolvimento, o token vem do `dotnet user-jwts`, que faz parte do SDK
 
 Quem chama a API precisa pedir um token ao provedor antes
 
-Todo usuário com `documents:read` vê todos os documentos da instalação. Atender vários escritórios na mesma instalação exige separar os dados por escritório
+Todo usuário com `documents:read` vê todos os documentos da instalação. Atender vários escritórios na mesma instalação exige separar os dados por tenant
