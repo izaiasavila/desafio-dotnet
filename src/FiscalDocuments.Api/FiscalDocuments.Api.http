@@ -1,0 +1,42 @@
+# Requisições de exemplo para o VS Code (extensão REST Client) e o Visual Studio
+# Gere o token com o comando do passo 6 do README e cole abaixo
+
+@host = http://localhost:5251
+@token = cole-o-token-aqui
+@id = cole-o-id-do-envio-aqui
+
+### Envia a NF-e de exemplo
+POST {{host}}/api/documents
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=arquivo
+
+--arquivo
+Content-Disposition: form-data; name="file"; filename="nfe.xml"
+Content-Type: application/xml
+
+< ../../docs/exemplos/nfe.xml
+--arquivo--
+
+### Lista os documentos de PE
+GET {{host}}/api/documents?issuerUf=PE&page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+### Detalha um documento (o ETag vem no cabeçalho da resposta)
+GET {{host}}/api/documents/{{id}}
+Authorization: Bearer {{token}}
+
+### Altera o status (troque o If-Match pelo ETag do detalhe)
+PATCH {{host}}/api/documents/{{id}}
+Authorization: Bearer {{token}}
+If-Match: "1"
+Content-Type: application/json
+
+{ "status": "Checked" }
+
+### Exclui um documento
+DELETE {{host}}/api/documents/{{id}}
+Authorization: Bearer {{token}}
+
+### Resumo diário
+GET {{host}}/api/summaries?date=2026-05-10
+Authorization: Bearer {{token}}
