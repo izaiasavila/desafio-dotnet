@@ -1,7 +1,9 @@
 <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">
   <infNFSe Id="NFS26116062111222333000181000000000012326050000000017">
+    <nNFSe>123</nNFSe>
     <emit>
       <CNPJ>11222333000181</CNPJ>
+      <xNome>Empresa Exemplo Ltda</xNome>
       <enderNac>
         <UF>PE</UF>
       </enderNac>
@@ -9,8 +11,11 @@
     <DPS>
       <infDPS>
         <dhEmi>2026-05-10T14:30:00-03:00</dhEmi>
+        <serie>1</serie>
+        <nDPS>123</nDPS>
         <toma>
           <CPF>98765432100</CPF>
+          <xNome>Pessoa Exemplo</xNome>
         </toma>
         <valores>
           <vServPrest>

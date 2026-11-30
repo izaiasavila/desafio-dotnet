@@ -21,17 +21,7 @@ public sealed class DocumentReader : IDocumentReader
 
     public DocumentHeader Read(Stream xml)
     {
-        XElement root;
-        try
-        {
-            // O XmlReader padrão recusa DTD (XXE); o XDocument.Load(stream) direto aceitaria
-            using var reader = XmlReader.Create(xml);
-            root = XDocument.Load(reader).Root!;
-        }
-        catch (XmlException)
-        {
-            throw new InvalidDocumentException("O arquivo não é um XML válido");
-        }
+        var root = Load(xml);
 
         // NF-e:  <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe + chave de 44">
         // CT-e:  <cteProc xmlns="http://www.portalfiscal.inf.br/cte"><CTe><infCte Id="CTe + chave de 44">
@@ -77,6 +67,41 @@ public sealed class DocumentReader : IDocumentReader
         catch (FormatException)
         {
             throw new InvalidDocumentException("Data de emissão ou valor total fora do formato");
+        }
+    }
+
+    // Só o detalhe chama, com o XML guardado, que o Read já validou no envio (ADR 16)
+    public DocumentXmlDetails ReadDetails(Stream xml, DocumentType type)
+    {
+        var root = Load(xml);
+        XNamespace ns = root.Name.Namespace;
+
+        // Na NFS-e, a série vem da DPS, que fica dentro da nota
+        var (numberTag, recipientTag) = type switch
+        {
+            DocumentType.Nfe => ("nNF", "dest"),
+            DocumentType.Cte => ("nCT", "dest"),
+            _ => ("nNFSe", "toma"),
+        };
+
+        return new DocumentXmlDetails(
+            root.Descendants(ns + numberTag).FirstOrDefault()?.Value,
+            root.Descendants(ns + "serie").FirstOrDefault()?.Value,
+            root.Descendants(ns + "emit").FirstOrDefault()?.Element(ns + "xNome")?.Value,
+            root.Descendants(ns + recipientTag).FirstOrDefault()?.Element(ns + "xNome")?.Value);
+    }
+
+    private static XElement Load(Stream xml)
+    {
+        try
+        {
+            // O XmlReader padrão recusa DTD (XXE); o XDocument.Load(stream) direto aceitaria
+            using var reader = XmlReader.Create(xml);
+            return XDocument.Load(reader).Root!;
+        }
+        catch (XmlException)
+        {
+            throw new InvalidDocumentException("O arquivo não é um XML válido");
         }
     }
 }

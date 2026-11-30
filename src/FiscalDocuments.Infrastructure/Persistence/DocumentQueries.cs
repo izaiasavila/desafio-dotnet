@@ -1,10 +1,13 @@
+using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Application.Queries;
+using FiscalDocuments.Domain.Documents;
+using FiscalDocuments.Infrastructure.Security;
 
 using Microsoft.EntityFrameworkCore;
 
 namespace FiscalDocuments.Infrastructure.Persistence;
 
-public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQueries
+public sealed class DocumentQueries(FiscalDocumentsContext context, IXmlProtector protector, IDocumentReader reader) : IDocumentQueries
 {
     public async Task<DocumentPage> ListAsync(DocumentFilter filter, int page, int pageSize, CancellationToken cancellationToken)
     {
@@ -55,11 +58,69 @@ public sealed class DocumentQueries(FiscalDocumentsContext context) : IDocumentQ
         return new DocumentPage(items, page, pageSize, totalCount);
     }
 
-    public Task<DocumentDetails?> GetAsync(Guid id, CancellationToken cancellationToken) =>
+    public async Task<DocumentDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var row = await FindAsync(id, cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var (document, content) = row;
+
+        // O excluído responde 410 sem o conteúdo, então o XML não precisa ser decifrado (ADR 12)
+        DocumentXmlDetails? details = null;
+        if (document.DeletedAt is null)
+        {
+            details = reader.ReadDetails(new MemoryStream(Decrypt(document, content)), document.Type);
+        }
+
+        return new DocumentDetails(
+            document.Id,
+            document.Type,
+            document.AccessKey,
+            details?.Number,
+            details?.Series,
+            document.IssuedAt,
+            document.IssuerCpfCnpj,
+            details?.IssuerName,
+            document.IssuerUf,
+            document.RecipientCpfCnpj,
+            details?.RecipientName,
+            document.TotalAmount,
+            document.ReceivedAt,
+            document.Status,
+            document.Version,
+            document.DeletedAt);
+    }
+
+    public async Task<DocumentXml?> GetXmlAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var row = await FindAsync(id, cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var (document, content) = row;
+
+        var xml = document.DeletedAt is null ? Decrypt(document, content) : [];
+        return new DocumentXml(document.AccessKey, xml, document.DeletedAt);
+    }
+
+    // Inclui o excluído, que responde 410 em vez de 404
+    private Task<DocumentRow?> FindAsync(Guid id, CancellationToken cancellationToken) =>
         context.Documents
             .IgnoreQueryFilters()
+            .AsNoTracking()
             .Where(d => d.Id == id)
-            .Select(d => new DocumentDetails(
-                d.Id, d.Type, d.AccessKey, d.IssuedAt, d.IssuerCpfCnpj, d.IssuerUf, d.RecipientCpfCnpj, d.TotalAmount, d.ReceivedAt, d.Status, d.Version, d.DeletedAt))
+            .Select(d => new DocumentRow(d, context.DocumentContents.Single(c => c.DocumentId == d.Id)))
             .FirstOrDefaultAsync(cancellationToken);
+
+    private sealed record DocumentRow(Document Document, DocumentContent Content);
+
+    private byte[] Decrypt(Document document, DocumentContent content) =>
+        protector.Unprotect(
+            new EncryptedXml(content.Ciphertext, content.Nonce, content.Tag),
+            DocumentContent.AssociatedData(document.Type, document.AccessKey));
 }

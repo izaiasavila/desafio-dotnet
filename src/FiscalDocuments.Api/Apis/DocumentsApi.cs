@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Security.Claims;
 
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
@@ -53,6 +54,15 @@ public static class DocumentsApi
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status410Gone);
 
+        api.MapGet("/{id:guid}/xml", GetXml)
+            .RequireAuthorization(Scopes.Read)
+            .WithName("GetDocumentXml")
+            .WithSummary("Baixa o XML de um documento")
+            .WithDescription("Devolve o XML enviado, decifrado, como arquivo <chave de acesso>.xml. Escopo: documents:read")
+            .Produces(StatusCodes.Status200OK, contentType: "application/xml")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status410Gone);
+
         api.MapDelete("/{id:guid}", Delete)
             .RequireAuthorization(Scopes.Delete)
             .WithName("DeleteDocument")
@@ -76,10 +86,11 @@ public static class DocumentsApi
     public static async Task<Results<Ok<DocumentDetails>, ProblemHttpResult>> Get(
         [Description("Id do documento")] Guid id,
         IMediator mediator,
+        ClaimsPrincipal user,
         HttpResponse response,
         CancellationToken cancellationToken)
     {
-        var document = await mediator.Send(new GetDocumentQuery(id), cancellationToken);
+        var document = await mediator.Send(new GetDocumentQuery(id, user.FindFirst("sub")?.Value), cancellationToken);
 
         if (document is null)
         {
@@ -94,6 +105,27 @@ public static class DocumentsApi
         // A versão que a atualização vai pedir no If-Match (ADR 12)
         response.Headers.ETag = ETag(document.Version);
         return TypedResults.Ok(document);
+    }
+
+    public static async Task<Results<FileContentHttpResult, ProblemHttpResult>> GetXml(
+        [Description("Id do documento")] Guid id,
+        IMediator mediator,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken)
+    {
+        var xml = await mediator.Send(new GetDocumentXmlQuery(id, user.FindFirst("sub")?.Value), cancellationToken);
+
+        if (xml is null)
+        {
+            return TypedResults.Problem("Documento não encontrado", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (xml.DeletedAt is not null)
+        {
+            return TypedResults.Problem("Documento excluído", statusCode: StatusCodes.Status410Gone);
+        }
+
+        return TypedResults.File(xml.Content, "application/xml", $"{xml.AccessKey}.xml");
     }
 
     // Só o status muda (ADR 12). O If-Match leva o ETag do detalhe, e uma versão antiga responde 412

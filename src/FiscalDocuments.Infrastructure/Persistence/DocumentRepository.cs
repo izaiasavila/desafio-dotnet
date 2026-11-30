@@ -12,9 +12,7 @@ public sealed class DocumentRepository(FiscalDocumentsContext context, IXmlProte
 
     public Document Add(Document document, byte[] xml)
     {
-        // O conteúdo só decifra com este mesmo texto, o que impede usar o XML de outro documento
-        // Mudar o formato deixa ilegíveis os XMLs já gravados
-        var encrypted = protector.Protect(xml, $"{document.Type}:{document.AccessKey}");
+        var encrypted = protector.Protect(xml, DocumentContent.AssociatedData(document.Type, document.AccessKey));
 
         context.DocumentContents.Add(new DocumentContent
         {

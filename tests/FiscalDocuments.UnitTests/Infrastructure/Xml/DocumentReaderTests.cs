@@ -29,6 +29,16 @@ public class DocumentReaderTests
         header.Should().Be(new DocumentHeader(type, key, IssuedAt, "11222333000181", "PE", recipient, totalAmount));
     }
 
+    [TestCase("nfe.xml", DocumentType.Nfe, "123", "Cliente Exemplo Ltda")]
+    [TestCase("cte.xml", DocumentType.Cte, "10", "Cliente Exemplo Ltda")]
+    [TestCase("nfse.xml", DocumentType.Nfse, "123", "Pessoa Exemplo")]
+    public void ReadDetails_Sample_ReturnsNumberSeriesAndNames(string fileName, DocumentType type, string number, string recipientName)
+    {
+        var details = _reader.ReadDetails(ToStream(Samples.Read(fileName)), type);
+
+        details.Should().Be(new DocumentXmlDetails(number, "1", "Empresa Exemplo Ltda", recipientName));
+    }
+
     [Test]
     public void Read_NfseWithoutTaker_ReturnsNoRecipient()
     {
