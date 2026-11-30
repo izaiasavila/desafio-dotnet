@@ -6,6 +6,8 @@ Data: 2026-11-29
 
 Aceito
 
+Alterado em parte pelo [ADR 14](0014-guardar-os-ajustes-de-operacao-na-configuracao.md): as esperas passaram para a configuração, com 10 segundos, 1 minuto e 5 minutos como padrão
+
 ## Contexto
 
 Quando o Worker falha ao processar uma mensagem, ele a devolve para a fila `daily-summary` e o RabbitMQ a entrega de novo na hora. Se a falha não passar sozinha, esse ciclo nunca acaba. Descartar a mensagem não resolve: o evento já saiu do outbox e o documento ficaria fora do resumo

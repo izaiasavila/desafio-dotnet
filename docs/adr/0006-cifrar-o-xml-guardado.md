@@ -6,6 +6,8 @@ Data: 2026-11-29
 
 Aceito
 
+Alterado em parte pelo [ADR 16](0016-mostrar-o-xml-e-mais-dados-do-documento.md): o detalhe passou a decifrar o XML para ler número, série e nomes, e o XML sai em `GET /api/documents/{id}/xml`
+
 ## Contexto
 
 O XML de um documento fiscal traz CPF ou CNPJ, nome, endereço e os valores da operação. CPF, nome e endereço de pessoa física são dados pessoais, e a LGPD exige medidas de segurança para eles. Sem cifra, quem tiver acesso ao banco lê tudo direto da tabela

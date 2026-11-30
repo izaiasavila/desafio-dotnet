@@ -18,6 +18,8 @@ O XML original também fica guardado, porque é o arquivo assinado que vale como
 
 Usar PostgreSQL com EF Core
 
+A outra opção do desafio era o MongoDB. Os campos que a listagem filtra têm formato fixo, lido do XML, e o documento e o evento precisam ser gravados juntos. No MongoDB, gravar os dois juntos pede uma transação com vários documentos, que só funciona num replica set, mesmo com um nó só na máquina de desenvolvimento. No PostgreSQL, o EF Core grava os dois no mesmo `SaveChanges`
+
 A chave de acesso tem índice único junto com o tipo do documento. O XML vai numa coluna `bytea`, com os bytes do jeito que chegaram
 
 ## Consequências
