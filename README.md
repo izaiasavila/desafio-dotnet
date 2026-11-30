@@ -227,7 +227,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 |---|---|---|
 | [1](docs/adr/0001-registrar-decisoes-de-arquitetura.md) | Registrar decisões de arquitetura | Cada decisão vira um ADR curto, versionado junto com o código |
 | [2](docs/adr/0002-usar-camadas-com-inversao-de-dependencia.md) | Usar camadas com inversão de dependência | Api, Infrastructure, Application e Domain, com o Domain sem dependências |
-| [3](docs/adr/0003-usar-postgresql.md) | Usar PostgreSQL | Índice único contra documentos duplicados. A listagem com filtros e o evento gravado na mesma transação do documento pedem um banco relacional |
+| [3](docs/adr/0003-usar-postgresql.md) | Usar PostgreSQL | Índice único contra documentos duplicados, filtros sobre campos de formato fixo e o evento gravado na mesma transação do documento. No MongoDB, essa transação pede um replica set |
 | [4](docs/adr/0004-usar-mediador-nos-casos-de-uso.md) | Usar mediador nos casos de uso | Cada caso de uso é um comando com o seu handler, pelo MediatR |
 | [5](docs/adr/0005-tratar-reenvio-de-documentos.md) | Tratar o reenvio de documentos | O mesmo XML responde 200 sem gravar de novo, e outro conteúdo com a mesma chave responde 409 |
 | [6](docs/adr/0006-cifrar-o-xml-guardado.md) | Cifrar o XML guardado | AES-256-GCM, numa tabela separada dos dados do documento |
