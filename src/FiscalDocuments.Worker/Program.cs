@@ -1,22 +1,15 @@
 using FiscalDocuments.Application;
 using FiscalDocuments.Infrastructure;
-using FiscalDocuments.Infrastructure.Persistence;
-using FiscalDocuments.Worker.Consumers;
-
-using Microsoft.EntityFrameworkCore;
+using FiscalDocuments.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddHostedService<DocumentReceivedConsumer>();
+builder.Services.AddDailySummaryConsumer();
 
 var host = builder.Build();
 
-// A tabela do resumo pode não existir se o Worker subir antes da API
-using (var scope = host.Services.CreateScope())
-{
-    await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database.MigrateAsync();
-}
+await host.Services.MigrateDatabaseAsync();
 
 host.Run();

@@ -6,6 +6,8 @@ using FiscalDocuments.Infrastructure.Messaging;
 
 using MediatR;
 
+using Microsoft.Extensions.Options;
+
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
@@ -15,7 +17,7 @@ namespace FiscalDocuments.Worker.Consumers;
 public sealed class DocumentReceivedConsumer(
     IServiceScopeFactory scopes,
     ConnectionFactory connectionFactory,
-    IConfiguration configuration,
+    IOptions<DailySummaryOptions> options,
     ILogger<DocumentReceivedConsumer> logger) : BackgroundService
 {
     public const string Queue = "daily-summary";
@@ -24,9 +26,7 @@ public sealed class DocumentReceivedConsumer(
 
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
 
-    // Os testes usam esperas curtas
-    private readonly TimeSpan[] _retryDelays = configuration.GetSection("DailySummary:RetryDelays").Get<TimeSpan[]>()
-        ?? [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5)];
+    private readonly TimeSpan[] _retryDelays = options.Value.RetryDelays;
 
     private IConnection? _connection;
     private IChannel? _channel;
@@ -97,6 +97,8 @@ public sealed class DocumentReceivedConsumer(
             var received = JsonSerializer.Deserialize<DocumentReceived>(delivery.Body.Span, OutboxMessage.JsonOptions)
                 ?? throw new JsonException("A mensagem não tem evento");
 
+            // Liga os logs do mediador e do handler a esta mensagem
+            using var logScope = logger.BeginScope("Mensagem {MessageId}", messageId);
             using var scope = scopes.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new AddToDailySummaryCommand(received), delivery.CancellationToken);
         }

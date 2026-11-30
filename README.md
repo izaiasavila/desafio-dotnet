@@ -110,6 +110,8 @@ Resposta `201 Created`:
 
 O mesmo arquivo de novo responde `200 OK` com o mesmo `id`. Outro XML com a mesma chave de acesso responde `409 Conflict`. Em `docs/exemplos` também há um CT-e e uma NFS-e.
 
+Cada cliente do token envia até 100 arquivos por minuto. Acima disso, a resposta é `429 Too Many Requests`, e o cabeçalho `Retry-After` diz em quantos segundos dá para enviar de novo (ADR 15).
+
 Em poucos segundos o documento entra no resumo do dia da emissão:
 
 ```bash
@@ -142,7 +144,7 @@ Com uma versão antiga, a alteração responde `412`. A exclusão guarda o docum
 
 ## Mensagens com falha
 
-Se o Worker não conseguir somar um documento, ele tenta de novo depois de 10 segundos, 1 minuto e 5 minutos. Se ainda assim falhar, a mensagem vai para a fila `daily-summary.dlq` (ADR 10).
+Se o Worker não conseguir somar um documento, ele tenta de novo depois de 10 segundos, 1 minuto e 5 minutos. Se ainda assim falhar, a mensagem vai para a fila `daily-summary.dlq` (ADR 10). No log do Worker, cada linha do processamento traz o id da mensagem (`=> Mensagem <id>`).
 
 Para reprocessar, corrija a causa e mova as mensagens de volta para a fila `daily-summary` pelo painel do RabbitMQ. Antes, ligue o plugin shovel:
 
@@ -160,8 +162,12 @@ Sem Docker, rode o mesmo `rabbitmq-plugins enable` (no Windows, pelo RabbitMQ Co
 | `ConnectionStrings:RabbitMq` | `ConnectionStrings__RabbitMq` | API e Worker | `appsettings.Development.json` ou user-secrets |
 | `Encryption:XmlKey` | `Encryption__XmlKey` | API | user-secrets (obrigatória) |
 | `Authentication:Schemes:Bearer:Authority` e `ValidAudiences` | `Authentication__Schemes__Bearer__Authority` | API | `appsettings.Development.json` e `dotnet user-jwts` |
+| `RateLimiting:UploadsPerMinute` | `RateLimiting__UploadsPerMinute` | API | `appsettings.json`, com 100 |
+| `DailySummary:RetryDelays` | `DailySummary__RetryDelays__0`, `__1` e `__2` | Worker | `appsettings.json`, com 10 segundos, 1 minuto e 5 minutos |
 
-Fora do desenvolvimento, use as variáveis de ambiente.
+Fora do desenvolvimento, use as variáveis de ambiente. A API e o Worker não sobem com um limite ou uma espera inválidos (ADR 14). Cada variável das esperas troca uma posição da lista, então mudar a quantidade de esperas pede mudar o `appsettings.json`.
+
+No `appsettings.json` do Worker, o `Logging:Console:FormatterName` precisa ficar em `simple`. Sem ele, o .NET ignora o `IncludeScopes`, e o log perde o id da mensagem.
 
 ## Testes
 
@@ -199,6 +205,23 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | [11](docs/adr/0011-autenticar-com-jwt.md) | Autenticar com JWT | A API valida o token e o escopo: `documents:read` para consultar, `documents:write` para enviar e alterar, e `documents:delete` para excluir |
 | [12](docs/adr/0012-manter-o-documento-imutavel-e-excluir-sem-apagar.md) | Manter o documento imutável e excluir sem apagar | Só o status interno muda, com ETag e If-Match. A exclusão guarda a linha, e o detalhe de um excluído responde 410 |
 | [13](docs/adr/0013-guardar-o-destinatario-do-documento.md) | Guardar o destinatário do documento | O CPF/CNPJ de quem recebe a nota (`dest` ou `toma`) é gravado e filtrável, para achar as notas que emitiram para um cliente |
+| [14](docs/adr/0014-guardar-os-ajustes-de-operacao-na-configuracao.md) | Guardar os ajustes de operação na configuração | O limite de envios e as esperas do retry ficam no `appsettings.json`, conferidos na subida. O contrato da API e das filas fica no código |
+| [15](docs/adr/0015-limitar-os-envios-por-cliente.md) | Limitar os envios por cliente | Limite de envios por minuto para cada cliente do token, em janela fixa. Acima dele, 429 com `Retry-After` |
+
+## Pacotes
+
+| Pacote | Versão | Licença | Uso |
+|---|---|---|---|
+| `Microsoft.AspNetCore.*`, `Microsoft.EntityFrameworkCore.*` e `Microsoft.Extensions.*` | 10.0.15 | MIT | API, autenticação, OpenAPI, migrations e Worker |
+| `Npgsql.EntityFrameworkCore.PostgreSQL` | 10.0.4 | PostgreSQL | Acesso ao PostgreSQL |
+| `RabbitMQ.Client` | 7.2.2 | Apache-2.0 ou MPL-2.0 | Publicação e consumo dos eventos |
+| `MediatR` | 12.5.0 | Apache-2.0 | Comandos e consultas. A partir da 13, a licença é comercial e pede uma chave em produção (ADR 4) |
+| `NUnit`, `NUnit3TestAdapter` e `NUnit.Analyzers` | 4.3.2, 5.0.0 e 4.7.0 | MIT | Testes |
+| `FluentAssertions` | 7.2.2 | Apache-2.0 | Asserções dos testes. A partir da 8, a licença é comercial |
+| `NSubstitute` e `NSubstitute.Analyzers.CSharp` | 6.2.0 e 1.0.17 | BSD-3-Clause e MIT | Dublês nos testes de unidade |
+| `Testcontainers.PostgreSql` e `Testcontainers.RabbitMq` | 4.17.0 | MIT | PostgreSQL e RabbitMQ nos testes de integração |
+
+As imagens do `docker-compose.yml` são `postgres:17-alpine` e `rabbitmq:4-management-alpine`.
 
 ## Dados sensíveis
 
@@ -213,14 +236,16 @@ O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que p
 
 ## Possíveis melhorias
 
-- Chave de cifra num KMS, como o Azure Key Vault, e troca de chave sem cifrar tudo de novo.
-- XMLs num armazenamento de objetos, como o S3.
-- Aceitar eventos dos documentos, como o cancelamento.
-- Conferir o dígito verificador da chave de acesso.
-- Restaurar um documento excluído, com `POST /api/documents/{id}/restore` e o escopo `documents:delete`.
-- Separar os documentos por escritório de contabilidade, com o escritório no token, o índice único e o resumo por escritório. Hoje cada instalação atende um escritório (ADR 11).
-- Um provedor de identidade no `docker-compose.yml`, como o Keycloak, no lugar do `dotnet user-jwts`.
+- Chave de cifra num cofre de chaves, como o Azure Key Vault. Hoje, trocar a chave obriga a cifrar de novo todos os XMLs.
+- XMLs num armazenamento de arquivos, como o S3, para o banco e o backup não crescerem junto com eles.
+- Separar os dados por tenant. Hoje cada instalação atende um só (ADR 11), e dois tenants na mesma instalação veriam os documentos um do outro.
+- Um provedor de identidade, como o Keycloak, no `docker-compose.yml`. Hoje o token vem do `dotnet user-jwts`, que só funciona na máquina de quem roda a API.
+- Aceitar eventos dos documentos, como o cancelamento. Hoje a API recusa o XML de evento, e o documento cancelado continua no resumo.
+- Conferir o dígito verificador da chave de acesso. Hoje a API confere só o formato.
+- Restaurar um documento excluído, com `POST /api/documents/{id}/restore`. Hoje ele não volta, e reenviar o XML responde 409.
 - Gravar o remetente e o tomador do CT-e, para achar o frete pago por um cliente (ADR 13).
-- Alarme quando chegar mensagem na fila de erro.
+- Endpoints de saúde (`/health`), para o Docker ou o Kubernetes reiniciarem a API e o Worker quando eles perderem o PostgreSQL ou o RabbitMQ.
+- Contar o limite de envios num lugar compartilhado, como o Redis. Hoje cada instância da API conta separado.
+- Alarme quando uma mensagem chegar na fila de erro. Hoje ela fica parada até alguém abrir o painel do RabbitMQ.
 - Variação aleatória (jitter) nas esperas, para mensagens que falharam juntas não voltarem todas ao mesmo tempo.
-- Uma tarefa diária que apague os eventos já enviados do outbox e os registros antigos dos documentos já somados no resumo.
+- Limpeza diária do outbox e dos registros de documentos já somados. Hoje as duas tabelas só crescem.

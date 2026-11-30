@@ -17,6 +17,7 @@ using FiscalDocuments.Infrastructure;
 using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Security;
+using FiscalDocuments.Worker;
 using FiscalDocuments.Worker.Consumers;
 
 using FluentAssertions;
@@ -571,6 +572,45 @@ public class DocumentsApiTests
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
     }
 
+    [Test]
+    public async Task Upload_AboveTheLimit_ReturnsTooManyRequests()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:UploadsPerMinute", "1"));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(Scopes.Write));
+
+        // O limite conta o envio mesmo quando o arquivo é recusado
+        await client.PostAsync("/api/documents", Form(""));
+        var response = await client.PostAsync("/api/documents", Form(""));
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter.Should().NotBeNull();
+    }
+
+    [Test]
+    public async Task MigrateDatabase_ApiAndWorkerStartingTogether_BothFinish()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(_postgresConnection)
+        {
+            Database = $"fiscal_migration_{Guid.NewGuid():N}",
+        }.ConnectionString;
+        await using var services = new ServiceCollection()
+            .AddDbContext<FiscalDocumentsContext>(options => options.UseNpgsql(connection))
+            .BuildServiceProvider();
+
+        try
+        {
+            var migrate = () => Task.WhenAll(services.MigrateDatabaseAsync(), services.MigrateDatabaseAsync());
+
+            await migrate.Should().NotThrowAsync();
+        }
+        finally
+        {
+            using var scope = services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database.EnsureDeletedAsync();
+        }
+    }
+
     private async Task<string> StartPostgresAsync()
     {
         try
@@ -687,7 +727,7 @@ public class DocumentsApiTests
             .AddSingleton<IConfiguration>(configuration)
             .AddApplication()
             .AddInfrastructure(configuration)
-            .AddHostedService<DocumentReceivedConsumer>()
+            .AddDailySummaryConsumer()
             .BuildServiceProvider();
     }
 

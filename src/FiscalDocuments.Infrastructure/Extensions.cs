@@ -9,8 +9,12 @@ using FiscalDocuments.Infrastructure.Security;
 using FiscalDocuments.Infrastructure.Xml;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+
+using Npgsql;
 
 using RabbitMQ.Client;
 
@@ -38,5 +42,41 @@ public static class Extensions
         services.AddSingleton(TimeProvider.System);
 
         return services;
+    }
+
+    // Qualquer número serve, desde que a API e o Worker usem o mesmo
+    private const long MigrationLock = 20261129;
+
+    // A API e o Worker migram ao subir. Sem o lock, os dois aplicariam a mesma migration ao mesmo tempo
+    public static async Task MigrateDatabaseAsync(this IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<FiscalDocumentsContext>().Database;
+        var creator = database.GetService<IRelationalDatabaseCreator>();
+
+        // O lock precisa de uma conexão com o banco, então o banco tem que existir antes
+        if (!await creator.ExistsAsync())
+        {
+            try
+            {
+                await creator.CreateAsync();
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateDatabase)
+            {
+                // O outro processo criou primeiro
+            }
+        }
+
+        await database.OpenConnectionAsync();
+        try
+        {
+            await database.ExecuteSqlAsync($"SELECT pg_advisory_lock({MigrationLock})");
+            await database.MigrateAsync();
+            await database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({MigrationLock})");
+        }
+        finally
+        {
+            await database.CloseConnectionAsync();
+        }
     }
 }
