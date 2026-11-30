@@ -25,6 +25,10 @@ Authorization: Bearer {{token}}
 GET {{host}}/api/documents/{{id}}
 Authorization: Bearer {{token}}
 
+### Baixa o XML do documento
+GET {{host}}/api/documents/{{id}}/xml
+Authorization: Bearer {{token}}
+
 ### Altera o status (troque o If-Match pelo ETag do detalhe)
 PATCH {{host}}/api/documents/{{id}}
 Authorization: Bearer {{token}}

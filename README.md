@@ -126,6 +126,8 @@ curl -H "Authorization: Bearer $TOKEN" "http://localhost:5251/api/summaries?date
 
 A tela do Scalar, em `http://localhost:5251/scalar`, mostra cada endpoint com os parâmetros, as respostas e os erros, e faz as chamadas com o token do passo 6, colado em Authentication. As mesmas chamadas estão em `src/FiscalDocuments.Api/FiscalDocuments.Api.http`, para o VS Code (extensão REST Client) e o Visual Studio.
 
+O detalhe mostra também o número, a série e os nomes do emitente e do destinatário, lidos do XML guardado, e `GET /api/documents/{id}/xml` baixa o XML como arquivo (ADR 16).
+
 Os dados fiscais não mudam (ADR 12). A alteração troca só o status e pede no `If-Match` o `ETag` que o detalhe devolve. A exclusão guarda o documento, e o detalhe dele passa a responder `410`.
 
 ## Mensagens com falha
@@ -216,11 +218,11 @@ As imagens do `docker-compose.yml` são `postgres:17-alpine` e `rabbitmq:4-manag
 CPF, nome e endereço de pessoa física são dados pessoais pela LGPD (Lei 13.709/2018). O documento fiscal precisa ser guardado até a prescrição dos tributos (art. 195 do Código Tributário Nacional), e a LGPD permite tratar dados pessoais para cumprir uma obrigação legal (art. 7º, II). Por isso o XML fica inteiro e protegido assim:
 
 - cifrado com AES-256-GCM, com o tipo e a chave de acesso como dado associado;
-- numa tabela própria, que consultas e listagens não leem;
+- numa tabela própria, que a listagem não lê. Só o detalhe e o download do XML decifram o conteúdo;
 - com a chave de cifra fora do repositório, no user-secrets ou numa variável de ambiente;
-- fora dos logs, que registram só o nome de cada comando e os ids do documento e do evento.
+- fora dos logs, que registram só o nome de cada comando, os ids do documento e do evento e quem leu o detalhe ou baixou o XML.
 
-O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que podem trazer CPF (ADR 8). O CPF ou CNPJ do emitente e do destinatário fica em colunas sem cifra, porque a listagem filtra por eles. Na listagem, o CPF aparece mascarado (`***.456.789-**`, o formato da CGU) e só o detalhe mostra o número inteiro (ADR 13).
+O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que podem trazer CPF (ADR 8). O CPF ou CNPJ do emitente e do destinatário fica em colunas sem cifra, porque a listagem filtra por eles. Na listagem, o CPF aparece mascarado (`***.456.789-**`, o formato da CGU) e só o detalhe mostra o número inteiro (ADR 13). Os nomes não ficam em colunas: o detalhe lê do XML cifrado a cada consulta. O XML inteiro, com endereço e itens, sai para qualquer token com `documents:read` (ADR 16).
 
 ## Possíveis melhorias
 
@@ -232,6 +234,9 @@ O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que p
 - Conferir o dígito verificador da chave de acesso. Hoje a API confere só o formato.
 - Restaurar um documento excluído, com `POST /api/documents/{id}/restore`. Hoje ele não volta, e reenviar o XML responde 409.
 - Gravar o remetente e o tomador do CT-e, para achar o frete pago por um cliente (ADR 13).
+- Um escopo próprio para baixar o XML, para um sistema poder ver a listagem e o detalhe sem receber o XML inteiro.
+- Baixar vários XMLs num ZIP e achar o documento pela chave de acesso, como faz a API da SIEG. Hoje o download é de um documento por vez, pelo id.
+- Sincronização incremental, que devolve os documentos recebidos depois de um id. O id já é ordenado pelo tempo (UUID v7), e hoje quem integra precisa listar por data.
 - Endpoints de saúde (`/health`), para o Docker ou o Kubernetes reiniciarem a API e o Worker quando eles perderem o PostgreSQL ou o RabbitMQ.
 - Contar o limite de envios num lugar compartilhado, como o Redis. Hoje cada instância da API conta separado.
 - Alarme quando uma mensagem chegar na fila de erro. Hoje ela fica parada até alguém abrir o painel do RabbitMQ.
