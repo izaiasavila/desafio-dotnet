@@ -59,6 +59,8 @@ public class DocumentsApiTests
     private const string DeletedKey = "26260511222333000181550010000001351123456786";
     private const string StatusKey = "26260511222333000181550010000001361123456787";
     private const string DeletedStatusKey = "26260511222333000181550010000001371123456788";
+    private const string XmlKey = "26260511222333000181550010000001381123456789";
+    private const string DeletedXmlKey = "26260511222333000181550010000001391123456780";
 
     // Esperas curtas para o teste não levar minutos. Cada uma vira uma fila com o próprio nome, por isso são diferentes
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)];
@@ -422,6 +424,33 @@ public class DocumentsApiTests
             RecipientName = "Cliente Exemplo Ltda",
             TotalAmount = 1500.00m,
         });
+    }
+
+    [Test]
+    public async Task GetXml_SavedDocument_ReturnsTheOriginalXml()
+    {
+        var xml = Nfe(XmlKey);
+        var saved = await (await _client.PostAsync("/api/documents", Form(xml))).Content.ReadFromJsonAsync<DocumentBody>();
+
+        var response = await _client.GetAsync($"/api/documents/{saved!.Id}/xml");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/xml");
+        response.Content.Headers.ContentDisposition!.FileName.Should().Be($"{XmlKey}.xml");
+        (await response.Content.ReadAsStringAsync()).Should().Be(xml);
+    }
+
+    [Test]
+    public async Task GetXml_DeletedOrMissingDocument_ReturnsGoneOrNotFound()
+    {
+        var saved = await (await _client.PostAsync("/api/documents", Form(Nfe(DeletedXmlKey)))).Content.ReadFromJsonAsync<DocumentBody>();
+        await _client.DeleteAsync($"/api/documents/{saved!.Id}");
+
+        var deleted = await _client.GetAsync($"/api/documents/{saved.Id}/xml");
+        var missing = await _client.GetAsync($"/api/documents/{Guid.NewGuid()}/xml");
+
+        deleted.StatusCode.Should().Be(HttpStatusCode.Gone);
+        missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Test]

@@ -60,22 +60,20 @@ public sealed class DocumentQueries(FiscalDocumentsContext context, IXmlProtecto
 
     public async Task<DocumentDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
-        var row = await context.Documents
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Where(d => d.Id == id)
-            .Select(d => new { Document = d, Content = context.DocumentContents.Single(c => c.DocumentId == d.Id) })
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var row = await FindAsync(id, cancellationToken);
         if (row is null)
         {
             return null;
         }
 
-        var document = row.Document;
+        var (document, content) = row;
 
         // O excluído responde 410 sem o conteúdo, então o XML não precisa ser decifrado (ADR 12)
-        var details = document.DeletedAt is null ? reader.ReadDetails(new MemoryStream(Decrypt(document, row.Content)), document.Type) : null;
+        DocumentXmlDetails? details = null;
+        if (document.DeletedAt is null)
+        {
+            details = reader.ReadDetails(new MemoryStream(Decrypt(document, content)), document.Type);
+        }
 
         return new DocumentDetails(
             document.Id,
@@ -95,6 +93,31 @@ public sealed class DocumentQueries(FiscalDocumentsContext context, IXmlProtecto
             document.Version,
             document.DeletedAt);
     }
+
+    public async Task<DocumentXml?> GetXmlAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var row = await FindAsync(id, cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var (document, content) = row;
+
+        var xml = document.DeletedAt is null ? Decrypt(document, content) : [];
+        return new DocumentXml(document.AccessKey, xml, document.DeletedAt);
+    }
+
+    // Inclui o excluído, que responde 410 em vez de 404
+    private Task<DocumentRow?> FindAsync(Guid id, CancellationToken cancellationToken) =>
+        context.Documents
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(d => d.Id == id)
+            .Select(d => new DocumentRow(d, context.DocumentContents.Single(c => c.DocumentId == d.Id)))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private sealed record DocumentRow(Document Document, DocumentContent Content);
 
     private byte[] Decrypt(Document document, DocumentContent content) =>
         protector.Unprotect(
