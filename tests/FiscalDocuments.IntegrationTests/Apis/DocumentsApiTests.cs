@@ -588,6 +588,42 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task OpenApi_InDevelopment_ShowsTheDocumentAndTheScalarPage()
+    {
+        using var client = _factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var page = await client.GetAsync("/scalar/v1");
+
+        document.GetProperty("info").GetProperty("title").GetString().Should().Be("FiscalDocuments API");
+        page.StatusCode.Should().Be(HttpStatusCode.OK);
+        page.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+    }
+
+    [Test]
+    public async Task OpenApi_Document_AsksForTheBearerToken()
+    {
+        using var client = _factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+
+        document.GetProperty("components").GetProperty("securitySchemes").GetProperty("Bearer").GetProperty("scheme").GetString().Should().Be("bearer");
+        document.GetProperty("security")[0].TryGetProperty("Bearer", out _).Should().BeTrue();
+    }
+
+    [Test]
+    public async Task OpenApi_Upload_ListsTheErrorResponses()
+    {
+        using var client = _factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var responses = document.GetProperty("paths").GetProperty("/api/documents").GetProperty("post").GetProperty("responses");
+
+        responses.EnumerateObject().Select(response => response.Name).Should()
+            .BeEquivalentTo("200", "201", "400", "401", "403", "409", "413", "422", "429");
+    }
+
+    [Test]
     public async Task MigrateDatabase_ApiAndWorkerStartingTogether_BothFinish()
     {
         var connection = new NpgsqlConnectionStringBuilder(_postgresConnection)
