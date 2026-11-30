@@ -81,7 +81,7 @@ Em outro terminal:
 dotnet run --project src/FiscalDocuments.Worker
 ```
 
-O Worker cria as filas e soma os documentos no resumo diário. Sem ele, a API continua recebendo, listando, alterando e excluindo documentos, e só o resumo fica vazio. Enquanto o Worker não sobe pela primeira vez, a API avisa no log que não conseguiu publicar o outbox. Os eventos esperam no banco e entram no resumo assim que ele sobe.
+O Worker cria as filas e soma os documentos no resumo diário. Na primeira subida, ele também pode mostrar no log o `fail` sobre `__EFMigrationsHistory`, como a API. Sem ele, a API continua recebendo, listando, alterando e excluindo documentos, e só o resumo fica vazio. Enquanto o Worker não sobe pela primeira vez, a API avisa no log que não conseguiu publicar o outbox. Os eventos esperam no banco e entram no resumo assim que ele sobe.
 
 ### 6. Enviar um documento
 
