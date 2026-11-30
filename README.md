@@ -6,6 +6,7 @@ API em ASP.NET Core para receber XMLs de NF-e, CT-e e NFS-e (Padrão Nacional) e
 
 - .NET SDK 10 (versão no `global.json`)
 - Docker, ou PostgreSQL 15+ e RabbitMQ 4 instalados
+- Opcional: k6 ou Docker, para o teste de carga
 
 ## Como rodar
 
@@ -149,7 +150,7 @@ Sem Docker, rode o mesmo `rabbitmq-plugins enable` (no Windows, pelo RabbitMQ Co
 | `ConnectionStrings:FiscalDocuments` | `ConnectionStrings__FiscalDocuments` | API e Worker | `appsettings.Development.json` ou user-secrets |
 | `ConnectionStrings:RabbitMq` | `ConnectionStrings__RabbitMq` | API e Worker | `appsettings.Development.json` ou user-secrets |
 | `Encryption:XmlKey` | `Encryption__XmlKey` | API | user-secrets (obrigatória) |
-| `Authentication:Schemes:Bearer:Authority` e `ValidAudiences` | `Authentication__Schemes__Bearer__Authority` | API | `appsettings.Development.json` e `dotnet user-jwts` |
+| `Authentication:Schemes:Bearer:Authority`, `ValidAudiences` e `ValidIssuer` | `Authentication__Schemes__Bearer__Authority` | API | `appsettings.Development.json` e `dotnet user-jwts` |
 | `RateLimiting:UploadsPerMinute` | `RateLimiting__UploadsPerMinute` | API | `appsettings.json`, com 100 |
 | `DailySummary:RetryDelays` | `DailySummary__RetryDelays__0`, `__1` e `__2` | Worker | `appsettings.json`, com 10 segundos, 1 minuto e 5 minutos |
 
@@ -163,7 +164,7 @@ No `appsettings.json` do Worker, o `Logging:Console:FormatterName` precisa ficar
 dotnet test
 ```
 
-São três projetos: os testes de unidade, os de integração e os de arquitetura. Os de arquitetura conferem que cada camada só depende das de dentro (ADR 2) e que os handlers e as consultas seguem o padrão do projeto.
+São três projetos: os testes de unidade, os de integração e os de arquitetura. Os de arquitetura conferem que cada camada só depende das de dentro (ADR 2) e que os handlers e as consultas seguem o padrão do projeto. Com eles e com o teste de carga, abaixo, os dois opcionais do desafio estão feitos.
 
 Os testes criam a própria chave de cifra e os próprios tokens, e não dependem dos passos 3 e 6. Com Docker, também sobem o próprio PostgreSQL e o próprio RabbitMQ.
 
@@ -175,6 +176,48 @@ rabbitmqctl set_permissions -p fiscal-tests <usuario> ".*" ".*" ".*"
 ```
 
 Se o seu PostgreSQL ou RabbitMQ usa outro usuário ou outra senha, os testes não leem o user-secrets: defina `FISCAL_TESTS_POSTGRES` e `FISCAL_TESTS_RABBITMQ` com as conexões. Use um banco só para os testes, porque cada execução apaga os documentos dele.
+
+## Teste de carga
+
+O script `tests/load/fiscal-documents.js` mede o envio e as consultas com o k6. Antes, suba o Worker e a API em Release, com o limite de envios aumentado para o limite não interferir na medição. No macOS e no Linux:
+
+```bash
+RateLimiting__UploadsPerMinute=1000000 dotnet run -c Release --project src/FiscalDocuments.Api --launch-profile http
+```
+
+No Windows (PowerShell):
+
+```powershell
+$env:RateLimiting__UploadsPerMinute = 1000000; dotnet run -c Release --project src/FiscalDocuments.Api --launch-profile http
+```
+
+Com o token do passo 6, rode o k6 instalado:
+
+```bash
+k6 run -e TOKEN=$TOKEN -e SCENARIO=mixed tests/load/fiscal-documents.js
+```
+
+Ou pelo Docker, sem instalar o k6. No Linux, troque o `-e BASE_URL=...` por `--network host`, porque o `host.docker.internal` só existe no Docker Desktop:
+
+```bash
+docker run --rm -v "$PWD":/src -e TOKEN=$TOKEN -e SCENARIO=mixed -e BASE_URL=http://host.docker.internal:5251 grafana/k6:1.4.2 run /src/tests/load/fiscal-documents.js
+```
+
+O `SCENARIO` escolhe o que medir: `upload` (envio), `queries` (listagem, detalhe e resumo), `xml` (download do XML) ou `mixed` (os três juntos). Os cenários isolados rodam 20 usuários por 30 segundos, e o `mixed` divide 25 usuários entre os três. Cada um falha se mais de 1% das chamadas der erro ou se o p95 de um endpoint passar do limite do script. O cenário `ratelimit` roda com o limite normal: faz 150 envios e confere que passam 100 e o resto recebe 429.
+
+Resultado na máquina de desenvolvimento, com a API em Release, o PostgreSQL e o RabbitMQ no Docker e cerca de 100 mil documentos no banco. Como tudo roda na mesma máquina, os números servem para comparar mudanças. Eles não medem a capacidade em produção. Os documentos do teste têm o mesmo emitente, a mesma UF e a mesma data, então a listagem com `issuerUf=PE` é o pior caso: o filtro bate com todas as linhas.
+
+O p95 é o tempo dentro do qual 95% das chamadas responderam. Na coluna "sozinho", cada endpoint roda num cenário só dele. Na coluna "tudo junto", envios, consultas e downloads disputam a mesma CPU e o mesmo banco, e por isso o envio e a listagem ficam mais lentos:
+
+| Endpoint | Sozinho (p95) | Tudo junto, cenário `mixed` (p95) |
+|---|---|---|
+| Envio | 13 ms, 2.396 envios/s | 20 ms |
+| Listagem | 69 ms | 124 ms |
+| Detalhe | 9 ms | 8 ms |
+| Resumo | 8 ms | 8 ms |
+| Download do XML | 5 ms, 6.964 downloads/s | 8 ms |
+
+A primeira rodada mostrou o detalhe e o download do XML com p95 de 222 ms e 255 ms. A busca usava uma subconsulta com `Single`, que o EF traduzia num `ROW_NUMBER` sobre todos os XMLs guardados, e o tempo crescia com o banco. Com um `join` pela chave primária, os dois caíram para 9 ms e 5 ms.
 
 ## Decisões de arquitetura
 
@@ -210,9 +253,12 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | `NUnit`, `NUnit3TestAdapter` e `NUnit.Analyzers` | 4.3.2, 5.0.0 e 4.7.0 | MIT | Testes |
 | `FluentAssertions` | 7.2.2 | Apache-2.0 | Asserções dos testes. A partir da 8, a licença é comercial |
 | `NSubstitute` e `NSubstitute.Analyzers.CSharp` | 6.2.0 e 1.0.17 | BSD-3-Clause e MIT | Dublês nos testes de unidade |
+| `Microsoft.NET.Test.Sdk` e `coverlet.collector` | 17.14.0 e 6.0.4 | MIT | Execução dos testes e cobertura |
 | `Scalar.AspNetCore` | 2.21.0 | MIT | Tela da documentação da API, só em desenvolvimento |
 | `Testcontainers.PostgreSql` e `Testcontainers.RabbitMq` | 4.17.0 | MIT | PostgreSQL e RabbitMQ nos testes de integração |
 | `NetArchTest.Rules` | 1.3.2 | MIT | Testes de arquitetura |
+
+O teste de carga usa o k6 1.4.2 (AGPL-3.0), como ferramenta externa, pela imagem `grafana/k6` ou instalado.
 
 As imagens do `docker-compose.yml` são `postgres:17-alpine` e `rabbitmq:4-management-alpine`.
 
@@ -243,5 +289,6 @@ O evento publicado no RabbitMQ não leva a chave de acesso nem o emitente, que p
 - Endpoints de saúde (`/health`), para o Docker ou o Kubernetes reiniciarem a API e o Worker quando eles perderem o PostgreSQL ou o RabbitMQ.
 - Contar o limite de envios num lugar compartilhado, como o Redis. Hoje cada instância da API conta separado.
 - Alarme quando uma mensagem chegar na fila de erro. Hoje ela fica parada até alguém abrir o painel do RabbitMQ.
+- Paginar a listagem por cursor. Hoje a contagem do total percorre todas as linhas que batem com o filtro, e com um filtro pouco seletivo, como só a UF, numa base grande, ela custa mais que a própria página (9 ms contra 0,02 ms com 129 mil documentos). O cursor tira a contagem e o `OFFSET`.
 - Variação aleatória (jitter) nas esperas, para mensagens que falharam juntas não voltarem todas ao mesmo tempo.
 - Limpeza diária do outbox e dos registros de documentos já somados. Hoje as duas tabelas só crescem.

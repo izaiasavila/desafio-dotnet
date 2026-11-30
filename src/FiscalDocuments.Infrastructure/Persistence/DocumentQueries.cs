@@ -108,13 +108,13 @@ public sealed class DocumentQueries(FiscalDocumentsContext context, IXmlProtecto
         return new DocumentXml(document.AccessKey, xml, document.DeletedAt);
     }
 
-    // Inclui o excluído, que responde 410 em vez de 404
+    // Inclui o excluído, que responde 410 em vez de 404. Com Single numa subconsulta, o EF gera um ROW_NUMBER
+    // sobre todos os XMLs guardados; o join usa a chave primária das duas tabelas
     private Task<DocumentRow?> FindAsync(Guid id, CancellationToken cancellationToken) =>
-        context.Documents
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Where(d => d.Id == id)
-            .Select(d => new DocumentRow(d, context.DocumentContents.Single(c => c.DocumentId == d.Id)))
+        (from document in context.Documents.IgnoreQueryFilters().AsNoTracking()
+         join content in context.DocumentContents.AsNoTracking() on document.Id equals content.DocumentId
+         where document.Id == id
+         select new DocumentRow(document, content))
             .FirstOrDefaultAsync(cancellationToken);
 
     private sealed record DocumentRow(Document Document, DocumentContent Content);
