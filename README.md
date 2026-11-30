@@ -163,6 +163,8 @@ No `appsettings.json` do Worker, o `Logging:Console:FormatterName` precisa ficar
 dotnet test
 ```
 
+São três projetos: os testes de unidade, os de integração e os de arquitetura. Os de arquitetura conferem que cada camada só depende das de dentro (ADR 2) e que os handlers e as consultas seguem o padrão do projeto.
+
 Os testes criam a própria chave de cifra e os próprios tokens, e não dependem dos passos 3 e 6. Com Docker, também sobem o próprio PostgreSQL e o próprio RabbitMQ.
 
 Sem Docker, usam o PostgreSQL e o RabbitMQ locais com as conexões do `appsettings.Development.json`, no banco `fiscal_documents_tests` e no vhost `fiscal-tests`, para não misturar com o banco e as filas do Worker. Antes da primeira execução, crie o vhost (no Windows, pelo RabbitMQ Command Prompt). Troque `<usuario>` pelo usuário do seu RabbitMQ:
@@ -210,6 +212,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | `NSubstitute` e `NSubstitute.Analyzers.CSharp` | 6.2.0 e 1.0.17 | BSD-3-Clause e MIT | Dublês nos testes de unidade |
 | `Scalar.AspNetCore` | 2.21.0 | MIT | Tela da documentação da API, só em desenvolvimento |
 | `Testcontainers.PostgreSql` e `Testcontainers.RabbitMq` | 4.17.0 | MIT | PostgreSQL e RabbitMQ nos testes de integração |
+| `NetArchTest.Rules` | 1.3.2 | MIT | Testes de arquitetura |
 
 As imagens do `docker-compose.yml` são `postgres:17-alpine` e `rabbitmq:4-management-alpine`.
 
