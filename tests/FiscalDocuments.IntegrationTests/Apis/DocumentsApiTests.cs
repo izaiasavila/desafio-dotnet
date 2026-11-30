@@ -402,7 +402,7 @@ public class DocumentsApiTests
     [Test]
     public async Task Get_SavedDocument_ReturnsTheFieldsAndTheVersion()
     {
-        // Destinatário pessoa física: o detalhe mostra o CPF inteiro, a listagem não
+        // Destinatário pessoa física: o detalhe mostra o CPF inteiro e o nome, a listagem não
         var upload = await _client.PostAsync("/api/documents", Form(Nfe(DetailKey).Replace("<CNPJ>12345678000195</CNPJ>", "<CPF>98765432100</CPF>")));
         var saved = await upload.Content.ReadFromJsonAsync<DocumentBody>();
 
@@ -414,8 +414,12 @@ public class DocumentsApiTests
         {
             saved.Id,
             AccessKey = DetailKey,
+            Number = "123",
+            Series = "1",
             IssuerCpfCnpj = "11222333000181",
+            IssuerName = "Empresa Exemplo Ltda",
             RecipientCpfCnpj = "98765432100",
+            RecipientName = "Cliente Exemplo Ltda",
             TotalAmount = 1500.00m,
         });
     }
@@ -841,7 +845,17 @@ public class DocumentsApiTests
 
     private sealed record DocumentBody(Guid Id, string Type, string AccessKey, bool Created);
 
-    private sealed record DetailBody(Guid Id, string AccessKey, string IssuerCpfCnpj, string? RecipientCpfCnpj, decimal TotalAmount, string Status);
+    private sealed record DetailBody(
+        Guid Id,
+        string AccessKey,
+        string? Number,
+        string? Series,
+        string IssuerCpfCnpj,
+        string? IssuerName,
+        string? RecipientCpfCnpj,
+        string? RecipientName,
+        decimal TotalAmount,
+        string Status);
 
     private sealed record SummaryBody(string Type, string IssuerUf, int Count, decimal TotalAmount);
 

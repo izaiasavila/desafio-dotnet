@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Security.Claims;
 
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
@@ -76,10 +77,11 @@ public static class DocumentsApi
     public static async Task<Results<Ok<DocumentDetails>, ProblemHttpResult>> Get(
         [Description("Id do documento")] Guid id,
         IMediator mediator,
+        ClaimsPrincipal user,
         HttpResponse response,
         CancellationToken cancellationToken)
     {
-        var document = await mediator.Send(new GetDocumentQuery(id), cancellationToken);
+        var document = await mediator.Send(new GetDocumentQuery(id, user.FindFirst("sub")?.Value), cancellationToken);
 
         if (document is null)
         {
