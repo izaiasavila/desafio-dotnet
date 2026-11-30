@@ -7,6 +7,7 @@
     <Project Path="src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FiscalDocuments.ArchitectureTests/FiscalDocuments.ArchitectureTests.csproj" />
     <Project Path="tests/FiscalDocuments.IntegrationTests/FiscalDocuments.IntegrationTests.csproj" />
     <Project Path="tests/FiscalDocuments.UnitTests/FiscalDocuments.UnitTests.csproj" />
   </Folder>
