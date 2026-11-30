@@ -601,6 +601,17 @@ public class DocumentsApiTests
     }
 
     [Test]
+    public async Task OpenApi_Document_AsksForTheBearerToken()
+    {
+        using var client = _factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+
+        document.GetProperty("components").GetProperty("securitySchemes").GetProperty("Bearer").GetProperty("scheme").GetString().Should().Be("bearer");
+        document.GetProperty("security")[0].TryGetProperty("Bearer", out _).Should().BeTrue();
+    }
+
+    [Test]
     public async Task MigrateDatabase_ApiAndWorkerStartingTogether_BothFinish()
     {
         var connection = new NpgsqlConnectionStringBuilder(_postgresConnection)

@@ -1,3 +1,5 @@
+using Microsoft.OpenApi;
+
 using Scalar.AspNetCore;
 
 namespace FiscalDocuments.Api;
@@ -9,6 +11,19 @@ public static class OpenApiExtensions
         {
             document.Info.Title = "FiscalDocuments API";
             document.Info.Description = "Recebe XMLs de NF-e, CT-e e NFS-e, consulta, altera e exclui os documentos e mostra o resumo diário.";
+
+            // Todos os endpoints pedem o token (ADR 11). Na tela do Scalar, o token vai em Authentication
+            document.Components ??= new OpenApiComponents();
+            document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+            document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "Token JWT com os escopos documents:read, documents:write ou documents:delete",
+            };
+            document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] }];
+
             return Task.CompletedTask;
         }));
 
