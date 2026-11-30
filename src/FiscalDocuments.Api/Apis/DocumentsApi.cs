@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using FiscalDocuments.Application.Commands;
 using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Application.Queries;
@@ -20,20 +22,59 @@ public static class DocumentsApi
 
     public static RouteGroupBuilder MapDocumentsApi(this IEndpointRouteBuilder app)
     {
-        var api = app.MapGroup("api/documents");
+        var api = app.MapGroup("api/documents").WithTags("Documentos");
 
         // Chamado por sistemas, não por formulário de navegador
-        api.MapPost("/", Upload).DisableAntiforgery().RequireAuthorization(Scopes.Write).RequireRateLimiting(UploadRateLimit);
-        api.MapGet("/", List).RequireAuthorization(Scopes.Read);
-        api.MapGet("/{id:guid}", Get).RequireAuthorization(Scopes.Read);
-        api.MapDelete("/{id:guid}", Delete).RequireAuthorization(Scopes.Delete);
-        api.MapPatch("/{id:guid}", UpdateStatus).RequireAuthorization(Scopes.Write);
+        api.MapPost("/", Upload)
+            .DisableAntiforgery()
+            .RequireAuthorization(Scopes.Write)
+            .RequireRateLimiting(UploadRateLimit)
+            .WithName("UploadDocument")
+            .WithSummary("Envia um XML")
+            .WithDescription("Recebe um XML de NF-e, CT-e ou NFS-e de até 1 MB. O mesmo XML enviado de novo responde 200 com o mesmo id, e outro XML com a mesma chave de acesso responde 409. Escopo: documents:write")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .Produces(StatusCodes.Status429TooManyRequests);
+
+        api.MapGet("/", List)
+            .RequireAuthorization(Scopes.Read)
+            .WithName("ListDocuments")
+            .WithSummary("Lista os documentos")
+            .WithDescription("Do mais recente para o mais antigo, em páginas. O CPF aparece mascarado. Escopo: documents:read")
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        api.MapGet("/{id:guid}", Get)
+            .RequireAuthorization(Scopes.Read)
+            .WithName("GetDocument")
+            .WithSummary("Detalha um documento")
+            .WithDescription("Devolve no cabeçalho ETag a versão do documento, que a alteração pede no If-Match. Escopo: documents:read")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status410Gone);
+
+        api.MapDelete("/{id:guid}", Delete)
+            .RequireAuthorization(Scopes.Delete)
+            .WithName("DeleteDocument")
+            .WithSummary("Exclui um documento")
+            .WithDescription("O documento sai das consultas, mas a linha fica guardada. Excluir de novo responde 204. Escopo: documents:delete")
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        api.MapPatch("/{id:guid}", UpdateStatus)
+            .RequireAuthorization(Scopes.Write)
+            .WithName("UpdateDocumentStatus")
+            .WithSummary("Altera o status de um documento")
+            .WithDescription("Só o status muda, de Received para Checked. O If-Match leva o ETag do detalhe. Escopo: documents:write")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status410Gone)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
 
         return api;
     }
 
     public static async Task<Results<Ok<DocumentDetails>, ProblemHttpResult>> Get(
-        Guid id,
+        [Description("Id do documento")] Guid id,
         IMediator mediator,
         HttpResponse response,
         CancellationToken cancellationToken)
@@ -57,9 +98,9 @@ public static class DocumentsApi
 
     // Só o status muda (ADR 12). O If-Match leva o ETag do detalhe, e uma versão antiga responde 412
     public static async Task<Results<NoContent, ProblemHttpResult>> UpdateStatus(
-        Guid id,
+        [Description("Id do documento")] Guid id,
         UpdateDocumentRequest body,
-        [FromHeader(Name = "If-Match")] string? ifMatch,
+        [FromHeader(Name = "If-Match"), Description("ETag devolvido pelo detalhe")] string? ifMatch,
         IMediator mediator,
         HttpResponse response,
         CancellationToken cancellationToken)
@@ -96,7 +137,7 @@ public static class DocumentsApi
         }
     }
 
-    public static async Task<Results<NoContent, ProblemHttpResult>> Delete(Guid id, IMediator mediator, CancellationToken cancellationToken)
+    public static async Task<Results<NoContent, ProblemHttpResult>> Delete([Description("Id do documento")] Guid id, IMediator mediator, CancellationToken cancellationToken)
     {
         if (!await mediator.Send(new DeleteDocumentCommand(id), cancellationToken))
         {
