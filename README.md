@@ -68,7 +68,7 @@ dotnet user-secrets set "Encryption:XmlKey" ([Convert]::ToBase64String($key)) --
 dotnet run --project src/FiscalDocuments.Api --launch-profile http
 ```
 
-A API sobe em `http://localhost:5251`, com a descrição OpenAPI em `http://localhost:5251/openapi/v1.json`. Ela cria o banco e as tabelas na primeira vez, e por isso o `fail` sobre `__EFMigrationsHistory` no log é esperado.
+A API sobe em `http://localhost:5251`. Em desenvolvimento, a documentação fica em `http://localhost:5251/scalar` e a descrição OpenAPI em `/openapi/v1.json`. A API cria o banco e as tabelas na primeira vez, e por isso o `fail` sobre `__EFMigrationsHistory` no log é esperado.
 
 A API precisa do PostgreSQL para subir. O RabbitMQ pode subir depois: os eventos ficam guardados no banco até a API conseguir publicar.
 
@@ -124,23 +124,9 @@ curl -H "Authorization: Bearer $TOKEN" "http://localhost:5251/api/summaries?date
 
 ### 7. Consultar, alterar e excluir
 
-Troque `<id>` pelo `id` que o envio devolveu:
+A tela do Scalar, em `http://localhost:5251/scalar`, mostra cada endpoint com os parâmetros, as respostas e os erros, e faz as chamadas com o token do passo 6, colado em Authentication. As mesmas chamadas estão em `src/FiscalDocuments.Api/FiscalDocuments.Api.http`, para o VS Code (extensão REST Client) e o Visual Studio.
 
-```bash
-curl -H "Authorization: Bearer $TOKEN" "http://localhost:5251/api/documents?issuerUf=PE"
-curl -i -H "Authorization: Bearer $TOKEN" http://localhost:5251/api/documents/<id>
-```
-
-A listagem filtra por `type`, `issuedFrom`, `issuedTo`, `issuerCpfCnpj`, `recipientCpfCnpj` e `issuerUf`, com `page` e `pageSize` (até 100), e mostra o CPF mascarado. O detalhe mostra o CPF inteiro e devolve a versão do documento no cabeçalho `ETag`.
-
-Os dados fiscais não mudam (ADR 12). A alteração troca só o status, de `Received` para `Checked`, e pede no `If-Match` o `ETag` que o detalhe devolveu (no lugar de `753`):
-
-```bash
-curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'If-Match: "753"' -H "Content-Type: application/json" -d '{"status":"Checked"}' http://localhost:5251/api/documents/<id>
-curl -X DELETE -H "Authorization: Bearer $TOKEN" http://localhost:5251/api/documents/<id>
-```
-
-Com uma versão antiga, a alteração responde `412`. A exclusão guarda o documento: o detalhe passa a responder `410`, e o mesmo XML enviado de novo responde `409`.
+Os dados fiscais não mudam (ADR 12). A alteração troca só o status e pede no `If-Match` o `ETag` que o detalhe devolve. A exclusão guarda o documento, e o detalhe dele passa a responder `410`.
 
 ## Mensagens com falha
 
@@ -219,6 +205,7 @@ Cada decisão tem um registro (ADR) em [`docs/adr`](docs/adr), com o contexto e 
 | `NUnit`, `NUnit3TestAdapter` e `NUnit.Analyzers` | 4.3.2, 5.0.0 e 4.7.0 | MIT | Testes |
 | `FluentAssertions` | 7.2.2 | Apache-2.0 | Asserções dos testes. A partir da 8, a licença é comercial |
 | `NSubstitute` e `NSubstitute.Analyzers.CSharp` | 6.2.0 e 1.0.17 | BSD-3-Clause e MIT | Dublês nos testes de unidade |
+| `Scalar.AspNetCore` | 2.21.0 | MIT | Tela da documentação da API, só em desenvolvimento |
 | `Testcontainers.PostgreSql` e `Testcontainers.RabbitMq` | 4.17.0 | MIT | PostgreSQL e RabbitMQ nos testes de integração |
 
 As imagens do `docker-compose.yml` são `postgres:17-alpine` e `rabbitmq:4-management-alpine`.
